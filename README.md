@@ -17,7 +17,7 @@
 | Мова | TypeScript 5.x, `strict: true` |
 | Фреймворк | NestJS 11 |
 | База даних | PostgreSQL (з'явиться до 15.09.2026) |
-| ORM | Prisma або погоджений з ментором (до 15.09.2026) |
+| ORM | Prisma (з'явиться до 15.09.2026) |
 | Тести | Jest (unit) + Supertest (e2e) |
 | Контейнеризація | Docker + Docker Compose (до 31.10.2026) |
 
@@ -29,7 +29,7 @@
 HTTP request
    → Controller   (маршрут, парсинг, DTO-валідація)
    → Service      (бізнес-логіка)
-   → Repository / ORM
+   → Prisma Client
    → PostgreSQL
    → response
 ```
@@ -140,7 +140,7 @@ GET http://localhost:3000/health
 
 - [x] **14.08** Репозиторій, NestJS у strict TS, README, `.env.example`, `GET /health`
 - [ ] **31.08** Модулі та конфігурація середовища; схема request flow
-- [ ] **15.09** PostgreSQL + ORM, моделі `User` і `Task`, migration і seed
+- [ ] **15.09** PostgreSQL + Prisma, моделі `User` і `Task`, migration і seed
 - [ ] **30.09** register / login, хешування паролів, JWT, auth guard
 - [ ] **15.10** CRUD `Task`, DTO-валідація, обробка помилок, перевірка ownership
 - [ ] **20.10** Уніфіковане логування (request ID, method, path, status, duration)

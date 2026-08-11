@@ -41,3 +41,6 @@ lerna-debug.log*
 /tmp
 /temp
 *.tsbuildinfo
+
+# Особисті документи плану розвитку — тільки локально, в git не потрапляють
+/docs/pdp/
