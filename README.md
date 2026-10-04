@@ -4,8 +4,8 @@
 Мета Цілі 1: CRUD-сервіс однієї сутності `Task` з реєстрацією, login і JWT-авторизацією
 на TypeScript / NestJS / PostgreSQL, запуск через Docker Compose.
 
-> Статус: **етап 1 з 8** — каркас проєкту, strict TypeScript, `GET /health`.
-> Дедлайн етапу: 14.08.2026. Дедлайн Цілі 1: 31.10.2026.
+> Статус на 04.10.2026: **закрито 1 етап з 8** — каркас проєкту, strict TypeScript, `GET /health`.
+> Етап 2 (модулі та конфігурація) виконано частково; етапи 2–4 прострочені. Дедлайн Цілі 1: 31.10.2026.
 
 ---
 
@@ -139,9 +139,12 @@ GET http://localhost:3000/health
 ## Журнал етапів (Ціль 1)
 
 - [x] **14.08** Репозиторій, NestJS у strict TS, README, `.env.example`, `GET /health`
-- [ ] **31.08** Модулі та конфігурація середовища; схема request flow
-- [ ] **15.09** PostgreSQL + Prisma, моделі `User` і `Task`, migration і seed
-- [ ] **30.09** register / login, хешування паролів, JWT, auth guard
+- [ ] **31.08** Модулі та конфігурація середовища; схема request flow — 🟡 частково, 🔴 прострочено
+  - [x] `ConfigModule.forRoot({ isGlobal: true })` читає `.env`
+  - [ ] валідація змінних середовища на старті
+  - [ ] схема request flow намальована й пояснена
+- [ ] **15.09** PostgreSQL + Prisma, моделі `User` і `Task`, migration і seed — 🔴 прострочено
+- [ ] **30.09** register / login, хешування паролів, JWT, auth guard — 🔴 прострочено
 - [ ] **15.10** CRUD `Task`, DTO-валідація, обробка помилок, перевірка ownership
 - [ ] **20.10** Уніфіковане логування (request ID, method, path, status, duration)
 - [ ] **25.10** Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e
