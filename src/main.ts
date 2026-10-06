@@ -1,11 +1,16 @@
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
+import { EnvironmentVariables } from './config/env.validation';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
 
-  const port = process.env.PORT ?? 3000;
+  // `true` marks the config as validated, so `get` returns `number`, not `number | undefined`.
+  const config =
+    app.get<ConfigService<EnvironmentVariables, true>>(ConfigService);
+  const port = config.get('PORT', { infer: true });
   await app.listen(port);
 
   Logger.log(
