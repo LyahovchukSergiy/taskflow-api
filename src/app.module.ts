@@ -1,12 +1,12 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { HealthModule } from './health/health.module';
+import { validateEnv } from './config/env.validation';
 
 @Module({
   imports: [
-    // Читає .env і робить змінні доступними в усьому застосунку.
-    // Валідація змінних середовища — наступний крок (дедлайн 31.08).
-    ConfigModule.forRoot({ isGlobal: true }),
+    // Loads .env and validates it at startup; invalid config aborts bootstrap.
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     HealthModule,
   ],
 })
