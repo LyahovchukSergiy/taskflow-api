@@ -17,10 +17,10 @@
 | Runtime | Node.js 24 LTS (зафіксовано в `.nvmrc` та `engines`) |
 | Мова | TypeScript 5.x, `strict: true` |
 | Фреймворк | NestJS 11 |
-| База даних | PostgreSQL (з'явиться до 15.09.2026) |
+| База даних | PostgreSQL 18 (`postgres:18-alpine`) у Docker Compose |
 | ORM | Prisma (з'явиться до 15.09.2026) |
 | Тести | Jest (unit) + Supertest (e2e) |
-| Контейнеризація | Docker + Docker Compose (до 31.10.2026) |
+| Контейнеризація | Docker Compose — поки лише сервіс `db`; Dockerfile для API — до 31.10.2026 |
 
 ## Архітектура
 
@@ -154,19 +154,65 @@ test/
 
 ## Запуск локально
 
-```bash
-nvm use              # Node 24 з .nvmrc
-npm install
-cp .env.example .env
-npm run start:dev
-```
+Потрібні: Node 24 (`nvm`), запущений Docker Desktop.
+
+1. Залежності:
+
+   ```bash
+   nvm use
+   npm install
+   ```
+
+2. Конфіг: скопіюй приклад і впиши свій пароль бази в **обидва** місця —
+   `POSTGRES_PASSWORD` і `DATABASE_URL`. Пароль генеруй, а не вигадуй: символи
+   `@ : / # ?` зламають `DATABASE_URL`.
+
+   ```bash
+   cp .env.example .env
+   openssl rand -hex 16
+   ```
+
+3. База (команда чекає, поки healthcheck скаже `healthy`):
+
+   ```bash
+   docker compose up -d --wait db
+   ```
+
+4. API:
+
+   ```bash
+   npm run start:dev
+   ```
 
 Перевірка:
 
 ```bash
 curl http://localhost:3000/health
-# {"status":"ok","uptimeSeconds":3,"timestamp":"2026-08-11T09:00:00.000Z"}
 ```
+
+Відповідь: `{"status":"ok","uptimeSeconds":3,"timestamp":"2026-08-11T09:00:00.000Z"}`.
+
+> Поки що застосунок до бази не підключається: Prisma з'являється в межах етапу 15.09.
+
+## База даних (Docker Compose)
+
+`compose.yaml` описує один сервіс `db`: образ `postgres:18-alpine`, порт `5432:5432`,
+іменований volume `pgdata` і healthcheck `pg_isready`. Логін, пароль і назву бази
+Compose бере з `.env` (`POSTGRES_*`); якщо змінної немає, старт зупиняється з її назвою.
+
+| Команда | Що робить | Дані |
+|---|---|---|
+| `docker compose up -d --wait db` | створити й запустити базу, дочекатися `healthy` | лишаються |
+| `docker compose ps` | стан контейнера: `Up … (healthy)` | — |
+| `docker compose logs -f db` | лог бази наживо (`Ctrl+C` зупиняє лише показ) | — |
+| `docker compose exec db psql -U taskflow -d taskflow` | консоль бази (вихід — `\q`) | — |
+| `docker compose stop db` / `start db` | зупинити / запустити той самий контейнер | лишаються |
+| `docker compose down` | видалити контейнер і мережу | лишаються |
+| `docker compose down -v` | те саме + видалити volume | **зникають** |
+
+`POSTGRES_*` застосовуються **лише при першому старті** з порожнім volume. Змінив
+пароль у `.env` пізніше — база про це не дізнається; потрібен `docker compose down -v`
+і запуск заново.
 
 ## Environment variables
 
@@ -174,10 +220,15 @@ curl http://localhost:3000/health
 |---|---|---|---|---|
 | `PORT` | ні | `3000` | ціле число 1–65535 | Порт HTTP-сервера |
 | `NODE_ENV` | ні | `development` | `development` \| `test` \| `production` | Режим роботи |
+| `POSTGRES_USER` | так (Compose) | — | рядок | Користувач бази; читає лише Docker Compose |
+| `POSTGRES_PASSWORD` | так (Compose) | — | рядок, бажано hex | Пароль бази; читає лише Docker Compose. **Секрет** |
+| `POSTGRES_DB` | так (Compose) | — | рядок | Назва бази; читає лише Docker Compose |
+| `DATABASE_URL` | так | — | `postgresql://user:password@host:port/db` | Рядок підключення; мають збігатися з `POSTGRES_*`. Читатимуть Prisma CLI і Nest. **Секрет** |
 
-Змінні валідуються на старті (`src/config/env.validation.ts`): за невалідного значення
-застосунок не запускається й пише, яка змінна та яке правило не пройшли.
-Нову змінну треба додати одночасно в клас `EnvironmentVariables`, `.env.example` і цю таблицю.
+Змінні, які читає застосунок, валідуються на старті (`src/config/env.validation.ts`):
+за невалідного значення застосунок не запускається й пише, яка змінна та яке правило не пройшли.
+Таку змінну треба додати одночасно в клас `EnvironmentVariables`, `.env.example` і цю таблицю.
+`POSTGRES_*` застосунок не використовує, тому в класі їх немає — їх перевіряє сам Compose.
 
 Повний перелік — у `.env.example`. Файл `.env` **не потрапляє в git**.
 Секрети (паролі БД, `JWT_SECRET`) зберігаються лише локально в `.env`,
@@ -226,6 +277,9 @@ GET http://localhost:3000/health
 | `ConfigModule.forRoot({ isGlobal: true, validate })` | Щоб `.env` читався й перевірявся на старті: помилка конфігурації видна одразу, а не під час першого запиту |
 | Валідація env через `class-validator` + `class-transformer` | Ті самі бібліотеки знадобляться для DTO (`ValidationPipe`, етап 15.10) — одна система валідації замість двох |
 | Окремий `health`-модуль замість дефолтного `AppController` | `GET /health` знадобиться для healthcheck при деплої (Ціль 2) |
+| PostgreSQL 18 у Docker Compose, поки лише сервіс `db` | Версія й налаштування бази описані у файлі в git і відтворюються однією командою — на відміну від Homebrew чи Postgres.app. Мажор фіксуємо тегом `18-alpine`, як Node і Nest. API контейнеризуємо на етапі 31.10 — додавши сервіс у той самий файл |
+| Volume монтується в `/var/lib/postgresql`, а не в `/var/lib/postgresql/data` | В образах 18+ змінилася структура даних (`PGDATA=/var/lib/postgresql/18/docker`); зі старим шляхом із туторіалів контейнер не стартує |
+| Healthcheck `pg_isready -h localhost` | Під час ініціалізації образ піднімає тимчасовий сервер лише на unix-сокеті; перевірка по TCP стає `healthy` тільки для справжнього сервера — того, до якого ходять клієнти |
 
 ## Troubleshooting
 
@@ -248,9 +302,26 @@ GET http://localhost:3000/health
 **ESLint лається на типи** — правила `recommendedTypeChecked` вимагають, щоб файл був
 у `tsconfig`. Перевір, що файл лежить у `src/` або `test/`.
 
+**`Cannot connect to the Docker daemon` / `failed to connect to the docker API`** —
+Docker Desktop не запущено. Відкрий його й дочекайся «Engine running».
+
+**`required variable POSTGRES_… is missing a value`** — змінної немає в `.env`
+(або вона порожня). Порівняй `.env` з `.env.example`.
+
+**`Bind for 0.0.0.0:5432 failed: port is already allocated`** — порт 5432 на Mac зайнятий
+іншим Postgres (`lsof -nP -iTCP:5432 -sTCP:LISTEN`). Зупини його або зміни ліву частину
+`ports` (напр. `"5433:5432"`) і порт у `DATABASE_URL`.
+
+**`Error: in 18+, these Docker images are configured to store database data in a format…`** —
+volume змонтовано за старим шляхом `/var/lib/postgresql/data`. Має бути `/var/lib/postgresql`.
+
+**`password authentication failed for user`** після зміни пароля в `.env` — volume створено
+зі старим паролем. `docker compose down -v` і `docker compose up -d --wait db` (дані бази зникнуть).
+
 ## Відомі обмеження
 
-- Немає бази даних, авторизації та CRUD — заплановано на наступні етапи.
+- База піднімається в Docker, але застосунок до неї ще не підключений (Prisma — у роботі).
+- Немає авторизації та CRUD — заплановано на наступні етапи.
 - Немає структурованого логування — етап до 20.10.2026.
 - Немає Swagger — етап до 25.10.2026.
 
@@ -263,6 +334,11 @@ GET http://localhost:3000/health
   - [x] схема request flow (Mermaid, розділ «Архітектура») зі шляхом помилки
   - [x] автор пояснює схему без підказок (тест після практики)
 - [ ] **15.09** PostgreSQL + Prisma, моделі `User` і `Task`, migration і seed — 🔴 прострочено
+  - [x] PostgreSQL 18 у Docker Compose: volume, healthcheck, змінні з `.env`
+  - [ ] Prisma 7: встановлення й конфігурація
+  - [ ] моделі `User` і `Task`, initial migration
+  - [ ] ідемпотентний seed
+  - [ ] `PrismaService` у Nest, `DATABASE_URL` у валідації env
 - [ ] **30.09** register / login, хешування паролів, JWT, auth guard — 🔴 прострочено
 - [ ] **15.10** CRUD `Task`, DTO-валідація, обробка помилок, перевірка ownership
 - [ ] **20.10** Уніфіковане логування (request ID, method, path, status, duration)
