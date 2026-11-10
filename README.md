@@ -243,7 +243,7 @@ Compose бере з `.env` (`POSTGRES_*`); якщо змінної немає, �
 | `npm run lint` | ESLint з автовиправленням |
 | `npm run format` | Prettier |
 | `npm test` | Unit-тести |
-| `npm run test:e2e` | End-to-end тести |
+| `npm run test:e2e` | End-to-end тести. Піднімають увесь `AppModule` разом із підключенням до бази, тому спершу `docker compose up -d --wait db`. Прапорець `--experimental-vm-modules` потрібен Jest, щоб завантажити query compiler Prisma через `import()`; рядок `ExperimentalWarning` у виводі очікуваний |
 | `npm run test:cov` | Покриття тестами |
 | `npm run check` | `lint` + `build` + `test` — перевірка перед комітом |
 

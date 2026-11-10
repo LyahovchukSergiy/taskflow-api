@@ -7,6 +7,10 @@ import { EnvironmentVariables } from './config/env.validation';
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
 
+  // Without it Nest ignores SIGINT/SIGTERM (Ctrl+C, docker stop, Render deploys)
+  // and never calls onModuleDestroy, so PrismaService would not close its pool.
+  app.enableShutdownHooks();
+
   // `true` marks the config as validated, so `get` returns `number`, not `number | undefined`.
   const config =
     app.get<ConfigService<EnvironmentVariables, true>>(ConfigService);

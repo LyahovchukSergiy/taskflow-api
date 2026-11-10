@@ -1,5 +1,5 @@
 import { Expose, plainToInstance } from 'class-transformer';
-import { validateSync, IsEnum, IsInt, Min, Max } from 'class-validator';
+import { validateSync, IsEnum, IsInt, IsUrl, Min, Max } from 'class-validator';
 
 /** Runtime environment the application is started in. */
 export enum Environment {
@@ -23,6 +23,21 @@ export class EnvironmentVariables {
   @Max(65535)
   @Expose()
   PORT: number = 3000;
+
+  /**
+   * PostgreSQL connection string for `PrismaService`.
+   *
+   * Required and without a default: there is no "default" database. `!` is
+   * safe here because `validateEnv` rejects the config when the value is missing.
+   */
+  @IsUrl({
+    protocols: ['postgresql', 'postgres'],
+    require_protocol: true,
+    // Allow hosts without a TLD: `localhost` now, the compose service `db` later.
+    require_tld: false,
+  })
+  @Expose()
+  DATABASE_URL!: string;
 }
 
 /**
