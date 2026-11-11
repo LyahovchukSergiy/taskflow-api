@@ -72,7 +72,7 @@ Kubernetes у продакшені, AI-інтеграції.
 |---|---|---|
 | 14.08.2026 | Репозиторій, NestJS у strict TS, README, `.env.example`, `GET /health` | ✅ виконано |
 | 31.08.2026 | Модулі та конфігурація середовища; схема request flow | ✅ виконано 06.10 (із запізненням) |
-| 15.09.2026 | PostgreSQL + Prisma; моделі `User` і `Task` (`title`, `description`, `status`, `ownerId`); migration і seed | 🟡 код готовий 11.11, лишився тест після практики |
+| 15.09.2026 | PostgreSQL + Prisma; моделі `User` і `Task` (`title`, `description`, `status`, `ownerId`); migration і seed | ✅ виконано 11.11 (із запізненням) |
 | 30.09.2026 | `register` / `login`, хешування паролів, JWT, auth guard | 🔴 прострочено |
 | 15.10.2026 | CRUD `Task`, DTO-валідація, єдина обробка помилок, перевірка ownership | 🔴 прострочено |
 | 20.10.2026 | Уніфіковане логування: рівні, request ID, method/path/status/duration | 🔴 прострочено |

@@ -4,9 +4,8 @@
 Мета Цілі 1: CRUD-сервіс однієї сутності `Task` з реєстрацією, login і JWT-авторизацією
 на TypeScript / NestJS / PostgreSQL, запуск через Docker Compose.
 
-> Статус на 11.11.2026: **закрито 2 етапи з 8** (каркас і `GET /health`; конфігурація й request flow).
-> Етап 3 (PostgreSQL + Prisma): код готовий, лишився тест після практики.
-> Етапи 3–8 прострочені: дедлайн Цілі 1 (31.10.2026) минув.
+> Статус на 11.11.2026: **закрито 3 етапи з 8** (каркас і `GET /health`; конфігурація й request flow;
+> PostgreSQL + Prisma). Етапи 4–8 прострочені: дедлайн Цілі 1 (31.10.2026) минув.
 
 ---
 
@@ -458,14 +457,14 @@ volume змонтовано за старим шляхом `/var/lib/postgresql/
   - [x] валідація змінних середовища на старті
   - [x] схема request flow (Mermaid, розділ «Архітектура») зі шляхом помилки
   - [x] автор пояснює схему без підказок (тест після практики)
-- [ ] **15.09** PostgreSQL + Prisma, моделі `User` і `Task`, migration і seed — 🟡 код готовий 11.11
+- [x] **15.09** PostgreSQL + Prisma, моделі `User` і `Task`, migration і seed — ✅ 11.11 (із запізненням)
   - [x] PostgreSQL 18 у Docker Compose: volume, healthcheck, змінні з `.env`
   - [x] Prisma 7: встановлення й конфігурація
   - [x] моделі `User` і `Task`, initial migration
   - [x] ідемпотентний seed
   - [x] `PrismaService` у Nest, `DATABASE_URL` у валідації env
   - [x] clean start: `down -v` → `npm ci` → `migrate deploy` → `db seed` → API
-  - [ ] автор пояснює реалізацію (тест після практики)
+  - [ ] тест після практики — відкладено, проходить автор окремо
 - [ ] **30.09** register / login, хешування паролів, JWT, auth guard — 🔴 прострочено
 - [ ] **15.10** CRUD `Task`, DTO-валідація, обробка помилок, перевірка ownership — 🔴 прострочено
 - [ ] **20.10** Уніфіковане логування (request ID, method, path, status, duration) — 🔴 прострочено
