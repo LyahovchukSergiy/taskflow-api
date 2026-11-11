@@ -4,9 +4,9 @@
 Мета Цілі 1: CRUD-сервіс однієї сутності `Task` з реєстрацією, login і JWT-авторизацією
 на TypeScript / NestJS / PostgreSQL, запуск через Docker Compose.
 
-> Статус на 06.10.2026: **закрито 1 етап з 8** — каркас проєкту, strict TypeScript, `GET /health`.
-> Етап 2 (конфігурація, request flow): валідація env і схема готові, лишилось пояснення автором.
-> Етапи 2–4 прострочені. Дедлайн Цілі 1: 31.10.2026.
+> Статус на 11.11.2026: **закрито 2 етапи з 8** (каркас і `GET /health`; конфігурація й request flow).
+> Етап 3 (PostgreSQL + Prisma): код готовий, лишився тест після практики.
+> Етапи 3–8 прострочені: дедлайн Цілі 1 (31.10.2026) минув.
 
 ---
 
@@ -18,7 +18,7 @@
 | Мова | TypeScript 5.x, `strict: true` |
 | Фреймворк | NestJS 11 |
 | База даних | PostgreSQL 18 (`postgres:18-alpine`) у Docker Compose |
-| ORM | Prisma (з'явиться до 15.09.2026) |
+| ORM | Prisma 7.10.1 (`prisma`, `@prisma/client`, `@prisma/adapter-pg`; версії зафіксовані точно) |
 | Тести | Jest (unit) + Supertest (e2e) |
 | Контейнеризація | Docker Compose — поки лише сервіс `db`; Dockerfile для API — до 31.10.2026 |
 
@@ -30,6 +30,9 @@
 `NestFactory.create()`. Тому помилка валідації env у стектрейсі показує кадри
 завантаження модулів (`Module._compile`), а не `main.ts`.
 
+Друга точка відмови — база. `PrismaService.onModuleInit()` виконує `SELECT 1` ще до
+`app.listen()`: якщо база недоступна, порт не відкривається, а процес завершується з кодом 1.
+
 ```mermaid
 sequenceDiagram
     autonumber
@@ -37,20 +40,55 @@ sequenceDiagram
     participant CM as ConfigModule
     participant V as validateEnv()
     participant NF as NestFactory
+    participant PS as PrismaService
+    participant DB as PostgreSQL
     participant H as HTTP server
 
     M->>CM: import AppModule → forRoot({ isGlobal, validate })
     CM->>V: .env merged with process.env (all strings)
-    V-->>CM: EnvironmentVariables (PORT: number) or Error
-    M->>NF: create(AppModule)
+    V-->>CM: EnvironmentVariables (PORT, DATABASE_URL) or Error
     alt env is invalid
-        NF-->>M: ExceptionHandler logs the error, process exits with code 1
-    else env is valid
-        NF-->>M: app (DI container built)
-        M->>M: app.get(ConfigService).get('PORT')
-        M->>H: app.listen(port)
+        CM-->>M: ExceptionHandler logs the error, process exits with code 1
     end
+    M->>NF: create(AppModule)
+    NF->>PS: new PrismaService(ConfigService) → PrismaPg adapter
+    NF-->>M: app (DI container built)
+    M->>M: app.enableShutdownHooks()
+    M->>PS: app.listen() → init → onModuleInit()
+    PS->>DB: $connect() + SELECT 1
+    alt database unreachable or wrong password
+        DB-->>M: ECONNREFUSED / 28P01, process exits with code 1
+    else database answers
+        M->>H: listen(port)
+    end
+    Note over M,PS: Ctrl+C / SIGTERM → onModuleDestroy() → $disconnect()
 ```
+
+### Модель даних
+
+```mermaid
+erDiagram
+    users ||--o{ tasks : "owns (ON DELETE CASCADE)"
+    users {
+        int id PK "autoincrement"
+        text email UK
+        text passwordHash
+        timestamp createdAt "DEFAULT now()"
+        timestamp updatedAt "set by Prisma Client"
+    }
+    tasks {
+        int id PK "autoincrement"
+        text title
+        text description "nullable"
+        TaskStatus status "TODO, IN_PROGRESS or DONE; DEFAULT TODO"
+        int ownerId FK "indexed"
+        timestamp createdAt "DEFAULT now()"
+        timestamp updatedAt "set by Prisma Client"
+    }
+```
+
+Джерело правди — `prisma/schema.prisma`; SQL — у `prisma/migrations/`. Колонки названі
+в camelCase, тому в `psql` їх пишуть у лапках: `where "ownerId" = 1`.
 
 ### Шлях запиту: зараз (`GET /health`)
 
@@ -129,7 +167,7 @@ sequenceDiagram
 | Pipe | Валідація й перетворення вхідних даних (DTO) → 400 | 15.10 |
 | Controller | Транспорт: дістає параметри, викликає сервіс; без бізнес-логіки | ✅ |
 | Service | Бізнес-логіка й ownership; не знає про HTTP, кидає винятки | ✅ / 15.10 |
-| Prisma Client → PostgreSQL | Доступ до даних | 15.09 |
+| Prisma Client → PostgreSQL | Доступ до даних (`PrismaService`) | ✅ |
 | Exception filter | Виняток із будь-якого шару → HTTP-відповідь | 15.10 |
 
 Порядок шарів — за [Nest request lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
@@ -137,30 +175,40 @@ sequenceDiagram
 ### Структура
 
 ```
+compose.yaml             # сервіс db: PostgreSQL 18
+prisma7.config.ts        # конфіг Prisma CLI: .env, схема, міграції, команда seed
+prisma/
+├── schema.prisma        # моделі User і Task, enum TaskStatus — джерело правди
+├── migrations/          # SQL-міграції (у git, рев'юються як код)
+└── seed.ts              # ідемпотентні демо-дані: 2 користувачі × 3 задачі
 src/
-├── main.ts              # точка входу, bootstrap застосунку
-├── app.module.ts        # кореневий модуль, підключає ConfigModule і HealthModule
+├── main.ts              # точка входу, bootstrap застосунку, shutdown hooks
+├── app.module.ts        # кореневий модуль: ConfigModule, HealthModule, PrismaModule
 ├── config/
 │   ├── env.validation.ts       # клас EnvironmentVariables + validateEnv()
 │   └── env.validation.spec.ts
-└── health/
-    ├── health.module.ts
-    ├── health.controller.ts   # GET /health
-    ├── health.service.ts
-    └── health.controller.spec.ts
+├── generated/prisma/    # згенерований Prisma Client (не в git, створює postinstall)
+├── health/
+│   ├── health.module.ts
+│   ├── health.controller.ts   # GET /health
+│   ├── health.service.ts
+│   └── health.controller.spec.ts
+└── prisma/
+    ├── prisma.module.ts       # provider + export, без @Global()
+    └── prisma.service.ts      # PrismaClient у DI: адаптер, SELECT 1 на старті, disconnect
 test/
-└── app.e2e-spec.ts      # e2e-перевірка GET /health
+└── app.e2e-spec.ts      # e2e-перевірка GET /health (потребує запущеної бази)
 ```
 
 ## Запуск локально
 
 Потрібні: Node 24 (`nvm`), запущений Docker Desktop.
 
-1. Залежності:
+1. Залежності (`postinstall` одразу генерує Prisma Client у `src/generated/prisma`):
 
    ```bash
    nvm use
-   npm install
+   npm ci
    ```
 
 2. Конфіг: скопіюй приклад і впиши свій пароль бази в **обидва** місця —
@@ -178,7 +226,15 @@ test/
    docker compose up -d --wait db
    ```
 
-4. API:
+4. Таблиці й демо-дані. `migrate deploy` лише застосовує SQL-файли з `prisma/migrations/`;
+   seed можна запускати скільки завгодно разів, результат той самий:
+
+   ```bash
+   npx prisma migrate deploy
+   npx prisma db seed
+   ```
+
+5. API (на старті перевіряє з'єднання з базою):
 
    ```bash
    npm run start:dev
@@ -192,7 +248,25 @@ curl http://localhost:3000/health
 
 Відповідь: `{"status":"ok","uptimeSeconds":3,"timestamp":"2026-08-11T09:00:00.000Z"}`.
 
-> Поки що застосунок до бази не підключається: Prisma з'являється в межах етапу 15.09.
+Seed створює `alice@example.com` і `bob@example.com` по 3 задачі в кожного. Залогінитися
+ними поки не можна: `passwordHash` — заглушка до етапу авторизації.
+
+## Prisma: команди
+
+| Команда | Коли запускати | Потрібна база |
+|---|---|---|
+| `npx prisma format` / `validate` | після правки `schema.prisma` | ні |
+| `npx prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script` | подивитися SQL до створення міграції | ні |
+| `npx prisma migrate dev --name <name>` | змінив схему → створити й застосувати нову міграцію (лише локально) | так |
+| `npx prisma generate` | після кожної зміни схеми: у Prisma 7 `migrate dev` його **не** запускає | ні |
+| `npx prisma migrate deploy` | застосувати наявні міграції (clean start, Docker, продакшн) | так |
+| `npx prisma migrate status` | які міграції застосовано | так |
+| `npx prisma db seed` | заповнити демо-даними; у Prisma 7 лише явно | так |
+| `npx prisma migrate reset` | стерти базу й прогнати міграції заново (лише локально; seed після нього — окремо) | так |
+| `npx prisma studio` | переглянути дані в браузері | так |
+
+Структуру бази змінюємо **лише** через `schema.prisma` і міграції. Правки таблиць напряму
+(`psql`, DBeaver) Prisma помітить як drift і запропонує скинути базу.
 
 ## База даних (Docker Compose)
 
@@ -223,7 +297,7 @@ Compose бере з `.env` (`POSTGRES_*`); якщо змінної немає, �
 | `POSTGRES_USER` | так (Compose) | — | рядок | Користувач бази; читає лише Docker Compose |
 | `POSTGRES_PASSWORD` | так (Compose) | — | рядок, бажано hex | Пароль бази; читає лише Docker Compose. **Секрет** |
 | `POSTGRES_DB` | так (Compose) | — | рядок | Назва бази; читає лише Docker Compose |
-| `DATABASE_URL` | так | — | `postgresql://user:password@host:port/db` | Рядок підключення; мають збігатися з `POSTGRES_*`. Читатимуть Prisma CLI і Nest. **Секрет** |
+| `DATABASE_URL` | так | — | `postgresql://` або `postgres://` URL; хост без TLD (`localhost`, `db`) дозволено | Рядок підключення; логін, пароль і база мають збігатися з `POSTGRES_*`. Читають Prisma CLI і seed (через `prisma7.config.ts`) та Nest (`PrismaService`). **Секрет** |
 
 Змінні, які читає застосунок, валідуються на старті (`src/config/env.validation.ts`):
 за невалідного значення застосунок не запускається й пише, яка змінна та яке правило не пройшли.
@@ -246,6 +320,7 @@ Compose бере з `.env` (`POSTGRES_*`); якщо змінної немає, �
 | `npm run test:e2e` | End-to-end тести. Піднімають увесь `AppModule` разом із підключенням до бази, тому спершу `docker compose up -d --wait db`. Прапорець `--experimental-vm-modules` потрібен Jest, щоб завантажити query compiler Prisma через `import()`; рядок `ExperimentalWarning` у виводі очікуваний |
 | `npm run test:cov` | Покриття тестами |
 | `npm run check` | `lint` + `build` + `test` — перевірка перед комітом |
+| `postinstall` | Запускається сам після `npm install` / `npm ci`: `prisma generate` |
 
 ## Приклади запитів
 
@@ -280,6 +355,18 @@ GET http://localhost:3000/health
 | PostgreSQL 18 у Docker Compose, поки лише сервіс `db` | Версія й налаштування бази описані у файлі в git і відтворюються однією командою — на відміну від Homebrew чи Postgres.app. Мажор фіксуємо тегом `18-alpine`, як Node і Nest. API контейнеризуємо на етапі 31.10 — додавши сервіс у той самий файл |
 | Volume монтується в `/var/lib/postgresql`, а не в `/var/lib/postgresql/data` | В образах 18+ змінилася структура даних (`PGDATA=/var/lib/postgresql/18/docker`); зі старим шляхом із туторіалів контейнер не стартує |
 | Healthcheck `pg_isready -h localhost` | Під час ініціалізації образ піднімає тимчасовий сервер лише на unix-сокеті; перевірка по TCP стає `healthy` тільки для справжнього сервера — того, до якого ходять клієнти |
+| Prisma 7.10.1, точні версії без `^` | На npm `prisma@latest` — це `8.0.0-rc`, а `@prisma/client@latest` — 7.10.1: встановлення без версії дало б несумісну пару CLI і клієнта |
+| `dotenv@17.4.1` і `tsx` у devDependencies | `dotenv` читає `.env` для Prisma CLI — та сама версія, що вже йде з `@nestjs/config`. `tsx` запускає `seed.ts` (`ts-node` з ним не впорався) |
+| Клієнт генерується в `src/generated/prisma`, не в git | Код однозначно відтворюється зі схеми; `postinstall` генерує його після кожного `npm ci` |
+| `importFileExtension = ""` у генераторі | Інакше Jest не знаходить імпорти `./x.js` у згенерованому коді |
+| `prisma` і `prisma7.config.ts` виключені з `tsconfig.build.json` | Файли поза `src/` змінюють корінь збірки: `dist/src/main.js` замість `dist/main.js`, і `start:prod` падає |
+| `id` — `Int` з автоінкрементом, `status` — enum, `@@map` для таблиць | Короткі id у логах і URL; від чужих задач захищає перевірка ownership, а не «невгадуваний» id. Enum не пропустить невідомий статус. `user` — зарезервоване слово в PostgreSQL |
+| `@@index([ownerId])`, `onDelete: Cascade` | PostgreSQL не індексує FK сам, а кожен запит до задач фільтрує за власником. Задача без власника не має сенсу |
+| Seed: `upsert` за email + `deleteMany`/`createMany` задач у транзакції | Ідемпотентність: повторний запуск не падає на `@unique` і не дублює задачі |
+| `SELECT 1` в `onModuleInit` після `$connect()` | З адаптером `PrismaPg` сам `$connect()` з'єднання не відкриває (пул лінивий) — без запиту API стартував би без бази (fail fast) |
+| `PrismaModule` без `@Global()` | Модулі, що ходять у базу, імпортують його явно — залежності видно |
+| `app.enableShutdownHooks()` | Без нього Nest ігнорує SIGINT/SIGTERM і не викликає `onModuleDestroy` → `$disconnect()` |
+| e2e з `--experimental-vm-modules` | Prisma завантажує query compiler через `import()`, а Jest дозволяє його лише з цим прапорцем |
 
 ## Troubleshooting
 
@@ -316,12 +403,50 @@ Docker Desktop не запущено. Відкрий його й дочекай�
 volume змонтовано за старим шляхом `/var/lib/postgresql/data`. Має бути `/var/lib/postgresql`.
 
 **`password authentication failed for user`** після зміни пароля в `.env` — volume створено
-зі старим паролем. `docker compose down -v` і `docker compose up -d --wait db` (дані бази зникнуть).
+зі старим паролем. `docker compose down -v` і `docker compose up -d --wait db` (дані бази зникнуть),
+потім `npx prisma migrate deploy` і `npx prisma db seed`.
+
+### База й Prisma
+
+**Старт API падає з `Invalid prisma.$queryRaw() invocation`** — Nest не дістався до бази.
+Перший рядок однаковий для всіх причин, причина — нижче, у полях `code` / `cause`:
+
+| У помилці | Причина | Що робити |
+|---|---|---|
+| `code: 'ECONNREFUSED'` | за адресою ніхто не слухає | `docker compose ps`; якщо `Exited` — `docker compose start db`; перевір порт у `DATABASE_URL` |
+| `originalCode: '28P01'`, `kind: 'AuthenticationFailed'` | PostgreSQL відповів, але пароль не той | пароль у `DATABASE_URL` має збігатися з тим, з яким створено volume (див. вище) |
+
+**`P1001: Can't reach database server`** (Prisma CLI: `migrate`, `db seed`) — те саме, що
+`ECONNREFUSED`. **`P1000: Authentication failed`** — те саме, що `28P01`.
+
+**`Validation failed for env: ... property DATABASE_URL has failed the following constraints: isUrl`** —
+змінної немає в `.env` або вона не починається з `postgresql://`. Падає ще до Prisma.
+
+**`Property 'task' does not exist on type 'PrismaService'`** або моделі «не бачить» TypeScript —
+клієнт не перегенеровано після зміни схеми: `npx prisma generate`.
+
+**`Cannot find module '…/src/generated/prisma/client'`** — клієнта немає (свіжий clone без
+`npm ci`, або видалено `src/generated`): `npm ci` або `npx prisma generate`.
+
+**`Error: Cannot find module '…/dist/main'`** після `npm run build` — у збірку потрапили файли
+поза `src/` і з'явився `dist/src/main.js`. Перевір `exclude` у `tsconfig.build.json`.
+
+**`Drift detected: Your database schema is not in sync with your migration history`** — базу
+змінювали в обхід міграцій. Локально: погодитися на reset, потім `npx prisma db seed`.
+
+**e2e: `A dynamic import callback was invoked without --experimental-vm-modules`** — Jest
+запущено без прапорця. Запускай через `npm run test:e2e`, а не `npx jest`.
+
+**e2e падає з `ECONNREFUSED`** — e2e піднімає `AppModule` разом із базою: спершу
+`docker compose up -d --wait db`.
 
 ## Відомі обмеження
 
-- База піднімається в Docker, але застосунок до неї ще не підключений (Prisma — у роботі).
-- Немає авторизації та CRUD — заплановано на наступні етапи.
+- Немає авторизації та CRUD — заплановано на наступні етапи. Seed-користувачі мають
+  заглушку замість хешу пароля.
+- `GET /health` не перевіряє базу: її стан перевіряється лише на старті.
+- e2e потребують запущеної бази; окремої тестової бази поки немає (e2e і seed ділять одну).
+- `email` унікальний з урахуванням регістру: нормалізація до нижнього регістру — на етапі авторизації.
 - Немає структурованого логування — етап до 20.10.2026.
 - Немає Swagger — етап до 25.10.2026.
 
@@ -333,14 +458,16 @@ volume змонтовано за старим шляхом `/var/lib/postgresql/
   - [x] валідація змінних середовища на старті
   - [x] схема request flow (Mermaid, розділ «Архітектура») зі шляхом помилки
   - [x] автор пояснює схему без підказок (тест після практики)
-- [ ] **15.09** PostgreSQL + Prisma, моделі `User` і `Task`, migration і seed — 🔴 прострочено
+- [ ] **15.09** PostgreSQL + Prisma, моделі `User` і `Task`, migration і seed — 🟡 код готовий 11.11
   - [x] PostgreSQL 18 у Docker Compose: volume, healthcheck, змінні з `.env`
-  - [ ] Prisma 7: встановлення й конфігурація
-  - [ ] моделі `User` і `Task`, initial migration
-  - [ ] ідемпотентний seed
-  - [ ] `PrismaService` у Nest, `DATABASE_URL` у валідації env
+  - [x] Prisma 7: встановлення й конфігурація
+  - [x] моделі `User` і `Task`, initial migration
+  - [x] ідемпотентний seed
+  - [x] `PrismaService` у Nest, `DATABASE_URL` у валідації env
+  - [x] clean start: `down -v` → `npm ci` → `migrate deploy` → `db seed` → API
+  - [ ] автор пояснює реалізацію (тест після практики)
 - [ ] **30.09** register / login, хешування паролів, JWT, auth guard — 🔴 прострочено
-- [ ] **15.10** CRUD `Task`, DTO-валідація, обробка помилок, перевірка ownership
-- [ ] **20.10** Уніфіковане логування (request ID, method, path, status, duration)
-- [ ] **25.10** Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e
-- [ ] **31.10** Dockerfile і Docker Compose, clean start за README, демо
+- [ ] **15.10** CRUD `Task`, DTO-валідація, обробка помилок, перевірка ownership — 🔴 прострочено
+- [ ] **20.10** Уніфіковане логування (request ID, method, path, status, duration) — 🔴 прострочено
+- [ ] **25.10** Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e — 🔴 прострочено
+- [ ] **31.10** Dockerfile і Docker Compose, clean start за README, демо — 🔴 прострочено
