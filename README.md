@@ -14,8 +14,8 @@
 | Шар | Технологія |
 |---|---|
 | Runtime | Node.js 24 LTS (зафіксовано в `.nvmrc` та `engines`) |
-| Мова | TypeScript 5.x, `strict: true` |
-| Фреймворк | NestJS 11 |
+| Мова | TypeScript 6.0 (`~6.0`), `strict: true` |
+| Фреймворк | NestJS 12 (застосунок — CommonJS) |
 | База даних | PostgreSQL 18 (`postgres:18-alpine`) у Docker Compose |
 | ORM | Prisma 7.10.1 (`prisma`, `@prisma/client`, `@prisma/adapter-pg`; версії зафіксовані точно) |
 | Тести | Jest (unit) + Supertest (e2e) |
@@ -315,8 +315,8 @@ Compose бере з `.env` (`POSTGRES_*`); якщо змінної немає, �
 | `npm run build` | Компіляція в `dist/` |
 | `npm run lint` | ESLint з автовиправленням |
 | `npm run format` | Prettier |
-| `npm test` | Unit-тести |
-| `npm run test:e2e` | End-to-end тести. Піднімають увесь `AppModule` разом із підключенням до бази, тому спершу `docker compose up -d --wait db`. Прапорець `--experimental-vm-modules` потрібен Jest, щоб завантажити query compiler Prisma через `import()`; рядок `ExperimentalWarning` у виводі очікуваний |
+| `npm test` | Unit-тести. Як і всі jest-скрипти, запускає Jest з `--experimental-vm-modules` (див. «Прийняті технічні рішення»); рядок `ExperimentalWarning` у виводі очікуваний |
+| `npm run test:e2e` | End-to-end тести. Піднімають увесь `AppModule` разом із підключенням до бази, тому спершу `docker compose up -d --wait db` |
 | `npm run test:cov` | Покриття тестами |
 | `npm run check` | `lint` + `build` + `test` — перевірка перед комітом |
 | `postinstall` | Запускається сам після `npm install` / `npm ci`: `prisma generate` |
@@ -347,7 +347,11 @@ GET http://localhost:3000/health
 |---|---|
 | `strict: true` у `tsconfig.json` | Вимога PDP; Nest за замовчуванням вимикає `strict`, `noImplicitAny` і `strictBindCallApply` |
 | Node зафіксовано на 24 LTS | Node 26 стає Active LTS у жовтні 2026 — оновлення має бути контрольованим, а не випадковим |
-| Залишаємось на NestJS 11 | Nest 12 очікується в Q3 2026; міграція посеред Цілі 1 — зайвий ризик |
+| NestJS 12, застосунок лишається CommonJS | Оновлено 13.11.2026 перед етапом авторизації. Пакети Nest 12 — лише ESM; Node 24 завантажує їх із CommonJS через `require(esm)`, тож `"type": "module"` і `.js` в імпортах не потрібні |
+| TypeScript `~6.0`, а не `latest` | `@nestjs/schematics` 12 вимагає TS ≥ 6, `typescript-eslint` — `<6.1`, а `typescript@latest` уже 7.x |
+| `rootDir` явно: `./` у `tsconfig.json`, `./src` у `tsconfig.build.json` | TS 6 більше не вгадує корінь вихідних файлів (`TS5011`). Для збірки корінь — `src/`, інакше `dist/src/main.js` замість `dist/main.js` |
+| `"types": ["node", "jest"]` у `tsconfig.json` | У TS 6 `types` за замовчуванням `[]`: без списку `describe`/`expect` і типи Node «зникають», і ESLint сипле `no-unsafe-call` |
+| `baseUrl` прибрано | Застарілий у TS 6 (`TS5101`), а path-аліасів у проєкті немає |
 | `ConfigModule.forRoot({ isGlobal: true, validate })` | Щоб `.env` читався й перевірявся на старті: помилка конфігурації видна одразу, а не під час першого запиту |
 | Валідація env через `class-validator` + `class-transformer` | Ті самі бібліотеки знадобляться для DTO (`ValidationPipe`, етап 15.10) — одна система валідації замість двох |
 | Окремий `health`-модуль замість дефолтного `AppController` | `GET /health` знадобиться для healthcheck при деплої (Ціль 2) |
@@ -365,7 +369,7 @@ GET http://localhost:3000/health
 | `SELECT 1` в `onModuleInit` після `$connect()` | З адаптером `PrismaPg` сам `$connect()` з'єднання не відкриває (пул лінивий) — без запиту API стартував би без бази (fail fast) |
 | `PrismaModule` без `@Global()` | Модулі, що ходять у базу, імпортують його явно — залежності видно |
 | `app.enableShutdownHooks()` | Без нього Nest ігнорує SIGINT/SIGTERM і не викликає `onModuleDestroy` → `$disconnect()` |
-| e2e з `--experimental-vm-modules` | Prisma завантажує query compiler через `import()`, а Jest дозволяє його лише з цим прапорцем |
+| Усі jest-скрипти з `--experimental-vm-modules` | Jest завантажує ESM-пакети Nest 12 (`require(esm)`) і query compiler Prisma (`import()`) лише з цим прапорцем |
 
 ## Troubleshooting
 
@@ -433,8 +437,12 @@ volume змонтовано за старим шляхом `/var/lib/postgresql/
 **`Drift detected: Your database schema is not in sync with your migration history`** — базу
 змінювали в обхід міграцій. Локально: погодитися на reset, потім `npx prisma db seed`.
 
-**e2e: `A dynamic import callback was invoked without --experimental-vm-modules`** — Jest
-запущено без прапорця. Запускай через `npm run test:e2e`, а не `npx jest`.
+**`Must use import to load ES Module: …/node_modules/@nestjs/…`** або
+**`A dynamic import callback was invoked without --experimental-vm-modules`** — Jest запущено
+без прапорця. Запускай через `npm test` / `npm run test:e2e`, а не `npx jest`.
+
+**`ERESOLVE` з `typescript@7…`** — TypeScript встановлено без версії. Потрібен
+`npm install -D typescript@~6.0`.
 
 **e2e падає з `ECONNREFUSED`** — e2e піднімає `AppModule` разом із базою: спершу
 `docker compose up -d --wait db`.
