@@ -45,3 +45,5 @@ lerna-debug.log*
 
 # Особисті документи плану розвитку — тільки локально, в git не потрапляють
 /docs/pdp/
+
+/src/generated/prisma

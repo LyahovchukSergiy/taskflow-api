@@ -54,8 +54,8 @@ Kubernetes у продакшені, AI-інтеграції.
 | Runtime | **Node.js 24 LTS** (`.nvmrc`, `engines`) | Node 26 стає Active LTS у жовтні 2026 — оновлення має бути контрольованим |
 | Мова | TypeScript, `strict: true` | Вимога плану; Nest за замовчуванням вимикає `strict` |
 | Фреймворк | **NestJS 11** | Nest 12 очікується в Q3 2026 — не мігруємо посеред роботи |
-| БД | PostgreSQL | |
-| ORM | **Prisma** | Рішення прийнято, див. розділ 6. TypeORM не розглядаємо |
+| БД | **PostgreSQL 18** (`postgres:18-alpine`) у Docker Compose | Мажор фіксуємо тегом, як Node і Nest; volume — `/var/lib/postgresql` (зміна в образах 18+) |
+| ORM | **Prisma 7.10.1** (точні версії, без `^`) | Рішення прийнято, див. розділ 6. TypeORM не розглядаємо. `prisma@latest` — 8.0 RC, тому лише точна версія |
 | Тести | Jest + Supertest | Іде з коробки Nest |
 | Контейнери | Docker + Docker Compose | Обов'язковий результат етапу 31.10 |
 
@@ -72,15 +72,15 @@ Kubernetes у продакшені, AI-інтеграції.
 |---|---|---|
 | 14.08.2026 | Репозиторій, NestJS у strict TS, README, `.env.example`, `GET /health` | ✅ виконано |
 | 31.08.2026 | Модулі та конфігурація середовища; схема request flow | ✅ виконано 06.10 (із запізненням) |
-| 15.09.2026 | PostgreSQL + Prisma; моделі `User` і `Task` (`title`, `description`, `status`, `ownerId`); migration і seed | 🔴 прострочено |
+| 15.09.2026 | PostgreSQL + Prisma; моделі `User` і `Task` (`title`, `description`, `status`, `ownerId`); migration і seed | ✅ виконано 11.11 (із запізненням) |
 | 30.09.2026 | `register` / `login`, хешування паролів, JWT, auth guard | 🔴 прострочено |
-| 15.10.2026 | CRUD `Task`, DTO-валідація, єдина обробка помилок, перевірка ownership | ⬜ |
-| 20.10.2026 | Уніфіковане логування: рівні, request ID, method/path/status/duration | ⬜ |
-| 25.10.2026 | Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e | ⬜ |
-| 31.10.2026 | Dockerfile і Docker Compose, clean start за README, демо | ⬜ |
+| 15.10.2026 | CRUD `Task`, DTO-валідація, єдина обробка помилок, перевірка ownership | 🔴 прострочено |
+| 20.10.2026 | Уніфіковане логування: рівні, request ID, method/path/status/duration | 🔴 прострочено |
+| 25.10.2026 | Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e | 🔴 прострочено |
+| 31.10.2026 | Dockerfile і Docker Compose, clean start за README, демо | 🔴 прострочено |
 
 Легенда: ✅ виконано · 🟡 частково · ⬜ не розпочато · 🔴 прострочено (дедлайн минув, етап не закрито).
-Статуси актуальні на **06.10.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
+Статуси актуальні на **11.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
 локально в `docs/pdp/progress.md`.
 
 **Definition of Done для Цілі 1:**
@@ -168,6 +168,7 @@ npm run test:e2e           # end-to-end тести
 | Валідація env — `class-validator` + `class-transformer` | Ті самі бібліотеки потрібні для DTO на етапі 15.10; Joi/zod дали б другу систему валідації |
 | Окремий `health`-модуль замість дефолтного `AppController` | `GET /health` потрібен для healthcheck при деплої (Ціль 2) |
 | `package-lock.json` генерується локально на macOS | Lockfile із Linux міг би містити платформозалежні пакети |
+| Prisma Client генерується в `src/generated/prisma` (не в git, `postinstall`); `PrismaService` перевіряє базу `SELECT 1` на старті | Клієнт однозначно відтворюється зі схеми. З адаптером `PrismaPg` сам `$connect()` з'єднання не відкриває — без запиту API стартував би без бази |
 | **ORM — Prisma** (не TypeORM) | Власна schema-мова як єдине джерело правди про моделі; типи генеруються з неї, тож `strict: true` дає реальну користь. Міграції — окремі SQL-файли в git, які видно на code review. Простіший старт для того, хто вперше працює з ORM. Питання закрите — не переобговорюємо |
 
 ### Відкриті — потребують рішення автора або ментора
