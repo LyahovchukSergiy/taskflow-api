@@ -52,11 +52,11 @@ Kubernetes у продакшені, AI-інтеграції.
 | Шар | Рішення | Чому саме так |
 |---|---|---|
 | Runtime | **Node.js 24 LTS** (`.nvmrc`, `engines`) | Node 26 стає Active LTS у жовтні 2026 — оновлення має бути контрольованим |
-| Мова | TypeScript, `strict: true` | Вимога плану; Nest за замовчуванням вимикає `strict` |
-| Фреймворк | **NestJS 11** | Nest 12 очікується в Q3 2026 — не мігруємо посеред роботи |
+| Мова | **TypeScript 6.0** (`~6.0`), `strict: true` | Вимога плану; Nest за замовчуванням вимикає `strict`. `@nestjs/schematics` 12 вимагає TS ≥ 6, а `typescript-eslint` підтримує лише `<6.1`; `typescript@latest` — уже 7.x, тому `~6.0` |
+| Фреймворк | **NestJS 12** | Оновлено 13.11.2026, перед етапом авторизації: модулі auth і tasks одразу пишуться на актуальній версії. Пакети Nest 12 — лише ESM, але застосунок лишається CommonJS і завантажує їх через `require(esm)` |
 | БД | **PostgreSQL 18** (`postgres:18-alpine`) у Docker Compose | Мажор фіксуємо тегом, як Node і Nest; volume — `/var/lib/postgresql` (зміна в образах 18+) |
 | ORM | **Prisma 7.10.1** (точні версії, без `^`) | Рішення прийнято, див. розділ 6. TypeORM не розглядаємо. `prisma@latest` — 8.0 RC, тому лише точна версія |
-| Тести | Jest + Supertest | Іде з коробки Nest |
+| Тести | Jest + Supertest | Іде з коробки Nest. Усі jest-скрипти — з `--experimental-vm-modules`: без нього Jest не завантажує ESM-пакети Nest 12 |
 | Контейнери | Docker + Docker Compose | Обов'язковий результат етапу 31.10 |
 
 ---
@@ -163,7 +163,7 @@ npm run test:e2e           # end-to-end тести
 |---|---|
 | `strict: true` + `noUnusedLocals` / `noUnusedParameters` | Вимога плану; Nest за замовчуванням вимикає `strict` і `noImplicitAny` |
 | Node зафіксовано на 24 LTS | Контрольоване, а не випадкове оновлення |
-| Залишаємось на NestJS 11 | Міграція на Nest 12 посеред Цілі 1 — зайвий ризик |
+| NestJS 12 (з 13.11.2026), проєкт лишається CommonJS | Nest 12 стабільний з 27.08.2026; оновитись до коду auth дешевше, ніж після. Перехід на ESM (`"type": "module"`, `.js` в імпортах, Vitest) не потрібен — офіційний migration guide дозволяє CommonJS. Переглянуто попереднє рішення «залишаємось на NestJS 11» |
 | `ConfigModule.forRoot({ isGlobal: true, validate })` | Інакше `.env` не читається; невалідний конфіг зупиняє старт |
 | Валідація env — `class-validator` + `class-transformer` | Ті самі бібліотеки потрібні для DTO на етапі 15.10; Joi/zod дали б другу систему валідації |
 | Окремий `health`-модуль замість дефолтного `AppController` | `GET /health` потрібен для healthcheck при деплої (Ціль 2) |
