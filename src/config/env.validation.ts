@@ -1,5 +1,14 @@
 import { Expose, plainToInstance } from 'class-transformer';
-import { validateSync, IsEnum, IsInt, IsUrl, Min, Max } from 'class-validator';
+import {
+  validateSync,
+  IsEnum,
+  IsInt,
+  IsString,
+  IsUrl,
+  Min,
+  MinLength,
+  Max,
+} from 'class-validator';
 
 /** Runtime environment the application is started in. */
 export enum Environment {
@@ -38,6 +47,28 @@ export class EnvironmentVariables {
   })
   @Expose()
   DATABASE_URL!: string;
+
+  /**
+   * HMAC key for signing and verifying access tokens (HS256).
+   *
+   * Required and without a default, like `DATABASE_URL`: a short or guessable
+   * key lets anyone forge tokens offline. Generate with `openssl rand -hex 32`.
+   */
+  @IsString()
+  @MinLength(32)
+  @Expose()
+  JWT_SECRET!: string;
+
+  /**
+   * Access token lifetime in seconds.
+   *
+   * A number, not "1h": jsonwebtoken types `expiresIn` as `StringValue | number`,
+   * and a plain string from the config fails to compile under `strict`.
+   */
+  @IsInt()
+  @Min(60)
+  @Expose()
+  JWT_EXPIRES_IN_SECONDS: number = 3600;
 }
 
 /**
