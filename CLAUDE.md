@@ -73,14 +73,14 @@ Kubernetes у продакшені, AI-інтеграції.
 | 14.08.2026 | Репозиторій, NestJS у strict TS, README, `.env.example`, `GET /health` | ✅ виконано |
 | 31.08.2026 | Модулі та конфігурація середовища; схема request flow | ✅ виконано 06.10 (із запізненням) |
 | 15.09.2026 | PostgreSQL + Prisma; моделі `User` і `Task` (`title`, `description`, `status`, `ownerId`); migration і seed | ✅ виконано 11.11 (із запізненням) |
-| 30.09.2026 | `register` / `login`, хешування паролів, JWT, auth guard | 🔴 прострочено |
+| 30.09.2026 | `register` / `login`, хешування паролів, JWT, auth guard | ✅ виконано 14.11 (із запізненням) |
 | 15.10.2026 | CRUD `Task`, DTO-валідація, єдина обробка помилок, перевірка ownership | 🔴 прострочено |
 | 20.10.2026 | Уніфіковане логування: рівні, request ID, method/path/status/duration | 🔴 прострочено |
 | 25.10.2026 | Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e | 🔴 прострочено |
 | 31.10.2026 | Dockerfile і Docker Compose, clean start за README, демо | 🔴 прострочено |
 
 Легенда: ✅ виконано · 🟡 частково · ⬜ не розпочато · 🔴 прострочено (дедлайн минув, етап не закрито).
-Статуси актуальні на **11.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
+Статуси актуальні на **14.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
 локально в `docs/pdp/progress.md`.
 
 **Definition of Done для Цілі 1:**
@@ -165,11 +165,16 @@ npm run test:e2e           # end-to-end тести
 | Node зафіксовано на 24 LTS | Контрольоване, а не випадкове оновлення |
 | NestJS 12 (з 13.11.2026), проєкт лишається CommonJS | Nest 12 стабільний з 27.08.2026; оновитись до коду auth дешевше, ніж після. Перехід на ESM (`"type": "module"`, `.js` в імпортах, Vitest) не потрібен — офіційний migration guide дозволяє CommonJS. Переглянуто попереднє рішення «залишаємось на NestJS 11» |
 | `ConfigModule.forRoot({ isGlobal: true, validate })` | Інакше `.env` не читається; невалідний конфіг зупиняє старт |
-| Валідація env — `class-validator` + `class-transformer` | Ті самі бібліотеки потрібні для DTO на етапі 15.10; Joi/zod дали б другу систему валідації |
+| Валідація env — `class-validator` + `class-transformer` | Ті самі бібліотеки працюють і для DTO (`ValidationPipe`); Joi/zod дали б другу систему валідації |
 | Окремий `health`-модуль замість дефолтного `AppController` | `GET /health` потрібен для healthcheck при деплої (Ціль 2) |
 | `package-lock.json` генерується локально на macOS | Lockfile із Linux міг би містити платформозалежні пакети |
 | Prisma Client генерується в `src/generated/prisma` (не в git, `postinstall`); `PrismaService` перевіряє базу `SELECT 1` на старті | Клієнт однозначно відтворюється зі схеми. З адаптером `PrismaPg` сам `$connect()` з'єднання не відкриває — без запиту API стартував би без бази |
 | **ORM — Prisma** (не TypeORM) | Власна schema-мова як єдине джерело правди про моделі; типи генеруються з неї, тож `strict: true` дає реальну користь. Міграції — окремі SQL-файли в git, які видно на code review. Простіший старт для того, хто вперше працює з ORM. Питання закрите — не переобговорюємо |
+| Хеш паролів — `argon2` (argon2id), точна версія | Перший вибір OWASP, memory-hard; сіль і параметри в рядку хешу. bcrypt обрізає пароль до 72 байтів, `node:crypto` scrypt — більше власного коду |
+| Власний `AuthGuard` на `@nestjs/jwt`, без Passport | ~40 рядків без «магії», легко пояснити на демо; OAuth-стратегії Passport поза scope |
+| Guard глобальний (`APP_GUARD` в `AuthModule`) + `@Public()` | Закрито за замовчуванням: новий ендпоінт захищений, навіть якщо про guard забули |
+| `ValidationPipe` як `APP_PIPE` в `AppModule` | e2e будують застосунок з `AppModule` без `main.ts` і мають валідувати так само |
+| `JWT_EXPIRES_IN_SECONDS` — число | `expiresIn: StringValue \| number` у `jsonwebtoken`; рядок під `strict` не проходить без приведення типу |
 
 ### Відкриті — потребують рішення автора або ментора
 
