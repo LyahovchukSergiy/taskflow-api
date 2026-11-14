@@ -2,9 +2,14 @@
 import 'reflect-metadata';
 import { Environment, validateEnv } from './env.validation';
 
-// Minimal valid config: DATABASE_URL is required, everything else has defaults.
+const VALID_DATABASE_URL =
+  'postgresql://taskflow:secret@localhost:5432/taskflow';
+const VALID_JWT_SECRET = 'a'.repeat(32);
+
+// Minimal valid config: only the required variables, everything else has defaults.
 const REQUIRED_ENV = {
-  DATABASE_URL: 'postgresql://taskflow:secret@localhost:5432/taskflow',
+  DATABASE_URL: VALID_DATABASE_URL,
+  JWT_SECRET: VALID_JWT_SECRET,
 };
 
 describe('validateEnv', () => {
@@ -13,6 +18,7 @@ describe('validateEnv', () => {
 
     expect(config.NODE_ENV).toBe(Environment.Development);
     expect(config.PORT).toBe(3000);
+    expect(config.JWT_EXPIRES_IN_SECONDS).toBe(3600);
   });
 
   it('converts string values to field types', () => {
@@ -20,10 +26,12 @@ describe('validateEnv', () => {
       ...REQUIRED_ENV,
       NODE_ENV: 'production',
       PORT: '8080',
+      JWT_EXPIRES_IN_SECONDS: '120',
     });
 
     expect(config.NODE_ENV).toBe(Environment.Production);
     expect(config.PORT).toBe(8080);
+    expect(config.JWT_EXPIRES_IN_SECONDS).toBe(120);
   });
 
   it('drops variables that are not declared in EnvironmentVariables', () => {
@@ -32,13 +40,19 @@ describe('validateEnv', () => {
       PORT: '3000',
       PATH: '/usr/bin',
       SECRET: 'x',
+      // A typo in the name is not an error: the value is silently ignored
+      // and the default (3600) is used instead.
+      JWT_EXPIRES_IN: '60',
     });
 
     expect(Object.keys(config).sort()).toEqual([
       'DATABASE_URL',
+      'JWT_EXPIRES_IN_SECONDS',
+      'JWT_SECRET',
       'NODE_ENV',
       'PORT',
     ]);
+    expect(config.JWT_EXPIRES_IN_SECONDS).toBe(3600);
   });
 
   it.each([
@@ -50,19 +64,25 @@ describe('validateEnv', () => {
     ],
     ['postgres:// alias', 'postgres://taskflow:secret@localhost:5432/taskflow'],
   ])('accepts DATABASE_URL with %s', (_case, url) => {
-    expect(validateEnv({ DATABASE_URL: url }).DATABASE_URL).toBe(url);
+    expect(
+      validateEnv({ ...REQUIRED_ENV, DATABASE_URL: url }).DATABASE_URL,
+    ).toBe(url);
   });
 
   it.each([
-    ['DATABASE_URL is missing', {}, /DATABASE_URL/],
+    [
+      'DATABASE_URL is missing',
+      { JWT_SECRET: VALID_JWT_SECRET },
+      /DATABASE_URL/,
+    ],
     [
       'DATABASE_URL has a wrong protocol',
-      { DATABASE_URL: 'http://localhost:5432/taskflow' },
+      { ...REQUIRED_ENV, DATABASE_URL: 'http://localhost:5432/taskflow' },
       /DATABASE_URL/,
     ],
     [
       'DATABASE_URL has no protocol',
-      { DATABASE_URL: 'localhost:5432/taskflow' },
+      { ...REQUIRED_ENV, DATABASE_URL: 'localhost:5432/taskflow' },
       /DATABASE_URL/,
     ],
     ['PORT is not a number', { ...REQUIRED_ENV, PORT: 'abc' }, /PORT/],
@@ -73,16 +93,41 @@ describe('validateEnv', () => {
       { ...REQUIRED_ENV, NODE_ENV: 'banana' },
       /NODE_ENV/,
     ],
+    [
+      'JWT_SECRET is missing',
+      { DATABASE_URL: VALID_DATABASE_URL },
+      /JWT_SECRET/,
+    ],
+    [
+      'JWT_SECRET is shorter than 32 characters',
+      { ...REQUIRED_ENV, JWT_SECRET: 'a'.repeat(31) },
+      /JWT_SECRET/,
+    ],
+    [
+      'JWT_EXPIRES_IN_SECONDS is a duration string',
+      { ...REQUIRED_ENV, JWT_EXPIRES_IN_SECONDS: '1h' },
+      /JWT_EXPIRES_IN_SECONDS/,
+    ],
+    [
+      'JWT_EXPIRES_IN_SECONDS is below 60',
+      { ...REQUIRED_ENV, JWT_EXPIRES_IN_SECONDS: '30' },
+      /JWT_EXPIRES_IN_SECONDS/,
+    ],
   ])('throws when %s', (_case, input, message) => {
     expect(() => validateEnv(input)).toThrow(message);
   });
 
-  it('does not leak the DATABASE_URL value into the error message', () => {
-    const run = () =>
-      validateEnv({ DATABASE_URL: 'http://user:TOP_SECRET@localhost/db' });
+  it.each([
+    [
+      'DATABASE_URL',
+      { ...REQUIRED_ENV, DATABASE_URL: 'http://user:TOP_SECRET@localhost/db' },
+    ],
+    ['JWT_SECRET', { ...REQUIRED_ENV, JWT_SECRET: 'TOP_SECRET_too_short' }],
+  ])('does not leak the %s value into the error message', (name, input) => {
+    const run = () => validateEnv(input);
 
-    // It must fail, but the message names the variable, not its value (the password).
-    expect(run).toThrow(/DATABASE_URL/);
+    // It must fail, but the message names the variable, not its value.
+    expect(run).toThrow(new RegExp(name));
     expect(run).not.toThrow(/TOP_SECRET/);
   });
 });

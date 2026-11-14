@@ -45,7 +45,7 @@ sequenceDiagram
 
     M->>CM: import AppModule → forRoot({ isGlobal, validate })
     CM->>V: .env merged with process.env (all strings)
-    V-->>CM: EnvironmentVariables (PORT, DATABASE_URL) or Error
+    V-->>CM: EnvironmentVariables (PORT, DATABASE_URL, JWT_*) or Error
     alt env is invalid
         CM-->>M: ExceptionHandler logs the error, process exits with code 1
     end
@@ -297,6 +297,9 @@ Compose бере з `.env` (`POSTGRES_*`); якщо змінної немає, �
 | `POSTGRES_PASSWORD` | так (Compose) | — | рядок, бажано hex | Пароль бази; читає лише Docker Compose. **Секрет** |
 | `POSTGRES_DB` | так (Compose) | — | рядок | Назва бази; читає лише Docker Compose |
 | `DATABASE_URL` | так | — | `postgresql://` або `postgres://` URL; хост без TLD (`localhost`, `db`) дозволено | Рядок підключення; логін, пароль і база мають збігатися з `POSTGRES_*`. Читають Prisma CLI і seed (через `prisma7.config.ts`) та Nest (`PrismaService`). **Секрет** |
+| `JWT_SECRET` | так | — | рядок ≥ 32 символів; генерувати `openssl rand -hex 32` | Ключ HMAC (HS256) для підпису й перевірки access-токенів; читає Nest (`JwtModule`). Зміна ключа робить усі видані токени невалідними. **Секрет** |
+| `JWT_EXPIRES_IN_SECONDS` | ні | `3600` | ціле число ≥ 60 | Час життя access-токена в секундах; читає Nest (`JwtModule`) |
+| `SEED_USER_PASSWORD` | так (seed) | — | рядок | Пароль демо-користувачів `alice@` і `bob@`; читає лише `prisma/seed.ts`, API її не бачить. Не секрет, але й не в коді |
 
 Змінні, які читає застосунок, валідуються на старті (`src/config/env.validation.ts`):
 за невалідного значення застосунок не запускається й пише, яка змінна та яке правило не пройшли.
