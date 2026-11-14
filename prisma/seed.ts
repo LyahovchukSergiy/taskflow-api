@@ -1,8 +1,6 @@
 import { PrismaPg } from '@prisma/adapter-pg';
+import { hash } from 'argon2';
 import { PrismaClient, TaskStatus } from '../src/generated/prisma/client';
-
-// Real password hashing arrives with the auth stage. Until then seed users cannot log in.
-const PLACEHOLDER_PASSWORD_HASH = 'seed-placeholder-not-a-real-hash';
 
 type SeedTask = {
   title: string;
@@ -47,25 +45,37 @@ const SEED_USERS: SeedUser[] = [
   },
 ];
 
-const connectionString = process.env.DATABASE_URL;
-if (!connectionString) {
-  throw new Error('DATABASE_URL is not set. Copy .env.example to .env');
+/**
+ * Reads a required variable. `prisma db seed` loads .env via prisma7.config.ts;
+ * the Nest env validation does not run here, so the check is local.
+ */
+function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`${name} is not set. Copy it from .env.example to .env`);
+  }
+  return value;
 }
 
 const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString }),
+  adapter: new PrismaPg({ connectionString: requireEnv('DATABASE_URL') }),
 });
 
+// The demo password comes from .env, not from the code: no passwords in git.
+const seedPassword = requireEnv('SEED_USER_PASSWORD');
+
 async function seed(): Promise<void> {
+  // Hash once: argon2 is slow on purpose, and all demo users share the password.
+  const passwordHash = await hash(seedPassword);
+
   for (const seedUser of SEED_USERS) {
-    // upsert keyed by the unique email: the second run updates nothing instead of failing.
+    // upsert keyed by the unique email: a second run updates instead of failing.
     const user = await prisma.user.upsert({
       where: { email: seedUser.email },
-      update: {},
-      create: {
-        email: seedUser.email,
-        passwordHash: PLACEHOLDER_PASSWORD_HASH,
-      },
+      // Refresh the hash on every run: fixes users created with the old
+      // placeholder and picks up a changed SEED_USER_PASSWORD.
+      update: { passwordHash },
+      create: { email: seedUser.email, passwordHash },
     });
 
     // Tasks have no natural unique key, so replace them as a whole.
