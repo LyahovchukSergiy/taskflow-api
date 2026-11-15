@@ -1,7 +1,8 @@
 import { Module, ValidationPipe } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { APP_PIPE } from '@nestjs/core';
+import { APP_FILTER, APP_PIPE } from '@nestjs/core';
 import { AuthModule } from './auth/auth.module';
+import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
 import { TasksModule } from './tasks/tasks.module';
@@ -26,6 +27,13 @@ import { TasksModule } from './tasks/tasks.module';
         forbidNonWhitelisted: true, // ...and reject the request instead of stripping silently
         transform: true, // hand DTO instances to handlers and run @Transform
       }),
+    },
+    {
+      // Same reason as APP_PIPE: e2e tests must map Prisma errors too.
+      // useClass (not useValue: new ...) lets Nest inject the HTTP adapter
+      // that BaseExceptionFilter needs to write the response.
+      provide: APP_FILTER,
+      useClass: PrismaExceptionFilter,
     },
   ],
 })
