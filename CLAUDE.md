@@ -74,13 +74,13 @@ Kubernetes у продакшені, AI-інтеграції.
 | 31.08.2026 | Модулі та конфігурація середовища; схема request flow | ✅ виконано 06.10 (із запізненням) |
 | 15.09.2026 | PostgreSQL + Prisma; моделі `User` і `Task` (`title`, `description`, `status`, `ownerId`); migration і seed | ✅ виконано 11.11 (із запізненням) |
 | 30.09.2026 | `register` / `login`, хешування паролів, JWT, auth guard | ✅ виконано 14.11 (із запізненням) |
-| 15.10.2026 | CRUD `Task`, DTO-валідація, єдина обробка помилок, перевірка ownership | 🔴 прострочено |
+| 15.10.2026 | CRUD `Task`, DTO-валідація, єдина обробка помилок, перевірка ownership | ✅ виконано 15.11 (із запізненням) |
 | 20.10.2026 | Уніфіковане логування: рівні, request ID, method/path/status/duration | 🔴 прострочено |
 | 25.10.2026 | Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e | 🔴 прострочено |
 | 31.10.2026 | Dockerfile і Docker Compose, clean start за README, демо | 🔴 прострочено |
 
 Легенда: ✅ виконано · 🟡 частково · ⬜ не розпочато · 🔴 прострочено (дедлайн минув, етап не закрито).
-Статуси актуальні на **14.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
+Статуси актуальні на **15.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
 локально в `docs/pdp/progress.md`.
 
 **Definition of Done для Цілі 1:**
@@ -175,6 +175,9 @@ npm run test:e2e           # end-to-end тести
 | Guard глобальний (`APP_GUARD` в `AuthModule`) + `@Public()` | Закрито за замовчуванням: новий ендпоінт захищений, навіть якщо про guard забули |
 | `ValidationPipe` як `APP_PIPE` в `AppModule` | e2e будують застосунок з `AppModule` без `main.ts` і мають валідувати так само |
 | `JWT_EXPIRES_IN_SECONDS` — число | `expiresIn: StringValue \| number` у `jsonwebtoken`; рядок під `strict` не проходить без приведення типу |
+| Ownership — `ownerId` у `where` кожного запиту задач, чужа задача → 404 (не 403) | Один SQL без окремого `if`, який можна забути; 404 не розкриває існування чужої задачі. `ownerId` лише з токена (`@CurrentUser()`), у DTO його немає |
+| `PrismaExceptionFilter` як `APP_FILTER` (`useClass`) | `P2025` → 404, `P2002` → 409 в одному місці, без `try/catch` у сервісах; невідомі коди лишаються 500 зі стеком |
+| `UpdateTaskDto` руками до етапу Swagger | `PartialType` потребує `@nestjs/mapped-types` або `@nestjs/swagger`; на етапі 25.10 — з `@nestjs/swagger` |
 
 ### Відкриті — потребують рішення автора або ментора
 

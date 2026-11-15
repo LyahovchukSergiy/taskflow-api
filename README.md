@@ -4,9 +4,9 @@
 Мета Цілі 1: CRUD-сервіс однієї сутності `Task` з реєстрацією, login і JWT-авторизацією
 на TypeScript / NestJS / PostgreSQL, запуск через Docker Compose.
 
-> Статус на 14.11.2026: **закрито 4 етапи з 8** (каркас і `GET /health`; конфігурація й request flow;
-> PostgreSQL + Prisma; авторизація: register, login, JWT, guard). Етапи 5–8 прострочені:
-> дедлайн Цілі 1 (31.10.2026) минув.
+> Статус на 15.11.2026: **закрито 5 етапів з 8** (каркас і `GET /health`; конфігурація й request flow;
+> PostgreSQL + Prisma; авторизація: register, login, JWT, guard; CRUD задач з перевіркою власника).
+> Етапи 6–8 прострочені: дедлайн Цілі 1 (31.10.2026) минув.
 
 ---
 
@@ -153,53 +153,50 @@ sequenceDiagram
 відкрите позначено `@Public()` — це `GET /health`, `POST /auth/register` і `POST /auth/login`.
 Новий контролер без `@Public()` одразу захищений, навіть якщо про guard забули.
 
-### Шлях запиту: цільовий (етапи 15.09–20.10)
+### Шлях запиту: `PATCH /tasks/42`
 
-Приклад — `PATCH /tasks/42`. Шари перед контролером можуть зупинити запит; будь-який
-виняток перетворює на HTTP-відповідь exception filter.
+Шари перед контролером можуть зупинити запит; будь-який виняток перетворює на HTTP-відповідь
+exception filter. Middleware та interceptor з'являться на етапі логування (20.10).
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client
     participant MW as Middleware
-    participant G as Guard
+    participant G as AuthGuard
     participant I as Interceptor
-    participant P as Pipe
-    participant Ctrl as Controller
-    participant S as Service
-    participant ORM as Prisma Client
-    participant DB as PostgreSQL
-    participant F as Exception filter
+    participant P as Pipes
+    participant Ctrl as TasksController
+    participant S as TasksService
+    participant DB as Prisma + PostgreSQL
+    participant F as Exception filters
 
-    C->>MW: PATCH /tasks/42 + JWT
+    C->>MW: PATCH /tasks/42 + JWT + body
     Note over MW: request ID (20.10)
     MW->>G: request
-    alt JWT missing or invalid (✅)
+    alt JWT missing or invalid
         G-->>F: UnauthorizedException
         F-->>C: 401 Unauthorized
     end
-    G->>I: request + user
+    G->>I: request.user = { id, email }
     Note over I: start timer (20.10)
     I->>P: request
-    alt body is invalid (✅ ValidationPipe)
+    alt id is not a number or body breaks UpdateTaskDto
         P-->>F: BadRequestException
         F-->>C: 400 Bad Request
     end
-    P->>Ctrl: UpdateTaskDto
-    Ctrl->>S: update(id, dto, userId)
-    S->>ORM: find task by id and ownerId
-    ORM->>DB: SQL
-    DB-->>ORM: row or nothing
-    ORM-->>S: task or null
-    alt task found
-        S-->>Ctrl: updated task
+    P->>Ctrl: id = 42, UpdateTaskDto
+    Ctrl->>S: update(user.id, 42, dto)
+    S->>DB: UPDATE tasks SET ... WHERE id = 42 AND ownerId = user.id
+    alt one row updated
+        DB-->>S: task
+        S-->>Ctrl: task
         Ctrl-->>I: result
-        Note over I: log method, path, status, duration
+        Note over I: log method, path, status, duration (20.10)
         I-->>C: 200 OK + JSON
-    else task not found or owned by another user
-        S-->>F: NotFoundException
-        F-->>C: 404 Not Found
+    else 0 rows, task missing or owned by another user
+        DB-->>F: PrismaClientKnownRequestError P2025
+        F-->>C: 404 Not Found via PrismaExceptionFilter
     end
 ```
 
@@ -208,11 +205,18 @@ sequenceDiagram
 | Middleware | Сирий запит до роутингу: request ID | 20.10 |
 | Guard | Пускати чи ні: перевірка JWT → 401 (`AuthGuard`, глобальний) | ✅ |
 | Interceptor | Обгортка «до/після»: duration, лог запиту | 20.10 |
-| Pipe | Валідація й перетворення вхідних даних (DTO) → 400 (`ValidationPipe`, глобальний) | ✅ / DTO задач — 15.10 |
-| Controller | Транспорт: дістає параметри, викликає сервіс; без бізнес-логіки | ✅ |
-| Service | Бізнес-логіка й ownership; не знає про HTTP, кидає винятки | ✅ / 15.10 |
+| Pipe | Валідація й перетворення вхідних даних → 400: `ParseIntPipe` для `:id`, `ValidationPipe` (глобальний) для DTO | ✅ |
+| Controller | Транспорт: шлях, метод, статус; бере `id`, тіло і `@CurrentUser()`; без бізнес-логіки | ✅ |
+| Service | Бізнес-логіка й ownership: власник у `where` кожного запиту; не знає про HTTP | ✅ |
 | Prisma Client → PostgreSQL | Доступ до даних (`PrismaService`) | ✅ |
-| Exception filter | Виняток із будь-якого шару → HTTP-відповідь | 15.10 |
+| Exception filter | Виняток → HTTP-відповідь: `PrismaExceptionFilter` (`P2025` → 404, `P2002` → 409) + вбудований (`HttpException`, решта → 500) | ✅ |
+
+**Ownership без окремого `if`.** Власник потрапляє прямо в SQL: `WHERE id = $1 AND "ownerId" = $2`.
+Чужа задача для бази не відрізняється від неіснуючої, тож клієнт в обох випадках отримує однаковий
+404, а не 403, і перебором id нічого не дізнається. `GET /tasks/:id` іде через `findFirst`, і 404
+кидає сам сервіс (`Task not found`). `PATCH` і `DELETE` — один `UPDATE` / `DELETE`: 0 рядків →
+Prisma `P2025` → фільтр → 404 (`Resource not found`). `ownerId` береться лише з токена: у DTO його
+немає, а `forbidNonWhitelisted` відхиляє його в тілі з 400.
 
 Порядок шарів — за [Nest request lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
 Наслідок: guard стоїть перед pipe, тож запит без токена з невалідним тілом отримає **401**,
@@ -229,7 +233,16 @@ prisma/
 └── seed.ts              # ідемпотентні демо-дані: 2 користувачі × 3 задачі
 src/
 ├── main.ts              # точка входу, bootstrap застосунку, shutdown hooks
-├── app.module.ts        # кореневий модуль: ConfigModule, HealthModule, AuthModule, APP_PIPE
+├── app.module.ts        # кореневий модуль: ConfigModule, HealthModule, AuthModule, TasksModule, APP_PIPE, APP_FILTER
+├── common/
+│   └── filters/
+│       └── prisma-exception.filter.ts  # P2025 → 404, P2002 → 409, решта → 500 зі стеком
+├── tasks/
+│   ├── tasks.module.ts         # imports PrismaModule
+│   ├── tasks.controller.ts     # GET/POST /tasks, GET/PATCH/DELETE /tasks/:id
+│   ├── tasks.service.ts        # ownership: ownerId у where кожного запиту
+│   ├── tasks.service.spec.ts
+│   └── dto/                    # CreateTaskDto, UpdateTaskDto, @Trim()
 ├── auth/
 │   ├── auth.module.ts          # JwtModule.registerAsync, APP_GUARD
 │   ├── auth.controller.ts      # POST /auth/register, POST /auth/login, GET /auth/me
@@ -449,17 +462,76 @@ node -e 'console.log(JSON.parse(Buffer.from(process.argv[1].split(".")[1], "base
 # { sub: 1, email: 'alice@example.com', iat: …, exp: … }   (exp − iat = JWT_EXPIRES_IN_SECONDS)
 ```
 
+### Задачі: `/tasks` (усі маршрути захищені)
+
+Кожен запит бачить і змінює лише задачі власника токена. Нижче — сесія від імені alice
+(`$TOKEN` з прикладу login вище).
+
+| Метод і шлях | Тіло | Успіх |
+|---|---|---|
+| `GET /tasks` | — | `200`, масив власних задач за зростанням `id` |
+| `GET /tasks/:id` | — | `200`, задача |
+| `POST /tasks` | `CreateTaskDto` | `201`, створена задача |
+| `PATCH /tasks/:id` | `UpdateTaskDto`, усі поля необов'язкові | `200`, оновлена задача |
+| `DELETE /tasks/:id` | — | `204`, без тіла |
+
+| Поле | Правила |
+|---|---|
+| `title` | рядок, обрізається `trim`, не порожній, ≤ 200 символів; обов'язковий у POST; `null` у PATCH → 400 |
+| `description` | рядок, обрізається `trim`, не порожній, ≤ 2000 символів; необов'язковий; у PATCH `null` очищає опис (`""` → 400) |
+| `status` | `TODO` \| `IN_PROGRESS` \| `DONE`; у POST за замовчуванням `TODO`; `null` у PATCH → 400 |
+| `ownerId` | **не приймається**: власник береться з токена, поле в тілі → 400 |
+
+```bash
+AUTH="Authorization: Bearer $TOKEN"; JSON='Content-Type: application/json'
+
+curl -s -X POST localhost:3000/tasks -H "$AUTH" -H "$JSON" \
+  -d '{"title":"  Write stage 5 doc  ","description":"draft"}'
+# 201 {"id":36,"title":"Write stage 5 doc","description":"draft","status":"TODO","ownerId":1,
+#      "createdAt":"2026-11-15T17:07:10.557Z","updatedAt":"2026-11-15T17:07:10.557Z"}
+
+curl -s localhost:3000/tasks -H "$AUTH"
+# 200 [{"id":25,"title":"Read Prisma docs",…,"ownerId":1,…}, …]   — лише задачі alice
+
+curl -s localhost:3000/tasks/36 -H "$AUTH"
+# 200 {"id":36,"title":"Write stage 5 doc",…}
+
+curl -s -X PATCH localhost:3000/tasks/36 -H "$AUTH" -H "$JSON" \
+  -d '{"status":"IN_PROGRESS","description":null}'
+# 200 {"id":36,…,"description":null,"status":"IN_PROGRESS",…,"updatedAt":"2026-11-15T17:07:10.624Z"}
+
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE localhost:3000/tasks/36 -H "$AUTH"
+# 204
+```
+
+Помилки на тих самих маршрутах:
+
+```bash
+curl -s localhost:3000/tasks/36 -H "$AUTH"                      # уже видалена
+# 404 {"message":"Task not found","error":"Not Found","statusCode":404}
+
+curl -s -X PATCH localhost:3000/tasks/28 -H "$AUTH" -H "$JSON" -d '{"title":"hacked"}'   # задача bob
+# 404 {"message":"Resource not found","error":"Not Found","statusCode":404}
+
+curl -s -X POST localhost:3000/tasks -H "$AUTH" -H "$JSON" -d '{"title":"x","ownerId":2}'
+# 400 {"message":["property ownerId should not exist"],"error":"Bad Request","statusCode":400}
+
+curl -s localhost:3000/tasks/abc -H "$AUTH"
+# 400 {"message":"Validation failed (numeric string is expected)","error":"Bad Request","statusCode":400}
+```
+
 ### Коди помилок
 
 | Код | Коли | Хто відповідає | Тіло (приклад) |
 |---|---|---|---|
 | 400 | тіло не відповідає DTO або має зайве поле | `ValidationPipe` | `{"message":["email must be an email"],"error":"Bad Request","statusCode":400}` — `message` є масивом усіх порушень |
+| 400 | `:id` не число | `ParseIntPipe` | `{"message":"Validation failed (numeric string is expected)",…}` — тут `message` рядок, не масив |
 | 401 | немає / зламаний / прострочений / чужий токен | `AuthGuard` | `{"message":"Unauthorized","statusCode":401}` |
 | 401 | невідомий email **або** неправильний пароль | `AuthService.login` | `{"message":"Invalid email or password","error":"Unauthorized","statusCode":401}` — однакове для обох випадків |
+| 404 | `GET /tasks/:id`: задачі немає **або** вона чужа | `TasksService.findOne` | `{"message":"Task not found","error":"Not Found","statusCode":404}` |
+| 404 | `PATCH` / `DELETE /tasks/:id`: задачі немає **або** вона чужа | `PrismaExceptionFilter` (Prisma `P2025`) | `{"message":"Resource not found","error":"Not Found","statusCode":404}` |
 | 409 | email уже зареєстрований | `AuthService.register` (Prisma `P2002`) | `{"message":"Email is already registered","error":"Conflict","statusCode":409}` |
-| 500 | непередбачене: впала база тощо | вбудований exception filter | `{"statusCode":500,"message":"Internal server error"}` — деталі лише в лозі сервера |
-
-*Ендпоінти `/tasks` з'являться на наступному етапі.*
+| 500 | непередбачене: впала база, невідомий код Prisma тощо | вбудований exception filter | `{"statusCode":500,"message":"Internal server error"}` — деталі лише в лозі сервера |
 
 ## Прийняті технічні рішення
 
@@ -497,13 +569,21 @@ node -e 'console.log(JSON.parse(Buffer.from(process.argv[1].split(".")[1], "base
 | `JwtModule.registerAsync` з `ConfigService` | Секрет береться з уже провалідованого конфігу; синхронний `register({ secret: process.env… })` читав би сирий рядок ще до валідації |
 | `JWT_EXPIRES_IN_SECONDS` (число), а не `JWT_EXPIRES_IN=1h` | Тип `expiresIn` у `jsonwebtoken` — `StringValue \| number`; рядок із `ConfigService` під `strict` не проходить, а число валідується `@IsInt() @Min(60)` |
 | `ValidationPipe` як `APP_PIPE` в `AppModule`, а не `useGlobalPipes()` у `main.ts` | e2e-тести будують застосунок з `AppModule` без `main.ts` — і мають валідувати так само. Прапорці: `whitelist` + `forbidNonWhitelisted` (зайве поле → 400), `transform` (екземпляр DTO і `@Transform`) |
-| DTO в контролерах — звичайний `import`, не `import type` | `ValidationPipe` бере клас із метаданих `design:paramtypes`; з type-only імпортом там `Object`, і валідація мовчки вимикається |
+| DTO в контролерах — звичайний `import`, не `import type` | `ValidationPipe` бере клас із метаданих `design:paramtypes`. З type-only імпортом там заглушка `Function` (TS 6.0): пайп перевіряє тіло проти «класу» без декораторів, і з `forbidNonWhitelisted` навіть правильний запит отримує 400 `property … should not exist`. Build і lint цього не помічають |
 | Email нормалізується в DTO (`trim` + `toLowerCase`) | `Alice@Example.com` і `alice@example.com` — один користувач; база й сервіс завжди бачать нижній регістр |
 | Однакова відповідь 401 для невідомого email і неправильного пароля | Інакше перебором можна зібрати список зареєстрованих email (user enumeration). Закриває лише шлях через login: register на зайнятий email відповідає 409 (див. «Відомі обмеження») |
 | Дублікат email ловимо через Prisma `P2002`, а не `findByEmail` перед `create` | Між перевіркою і вставкою може «проскочити» паралельний запит; унікальний індекс — єдина надійна перевірка. Перевіряємо і клас помилки, і `code`: `ECONNREFUSED` — той самий клас, але має дати 500, а не 409 |
 | Відповідь register — явний набір `{ id, email, createdAt }` | `passwordHash` і будь-яка нова колонка не «просочаться» у відповідь випадково |
 | `UsersModule` окремо від `AuthModule` | `AuthService` не знає про Prisma: правила — в auth, зберігання — в users. У unit-тестах `UsersService` замінюється простим об'єктом |
 | `@nestjs/jwt` і `argon2` — точні версії | Звичка з Prisma: `latest` у екосистемі `@nestjs/*` не раз виявлявся несумісним мажором |
+| Власник — у `where` кожного запиту (`{ id, ownerId }`), без окремого `if` | Один SQL замість «прочитати → перевірити → змінити»; правило вбудоване в запит, тож його не можна забути в новому методі. `update`/`delete` приймають `{ id, ownerId }`, бо `WhereUniqueInput` дозволяє додати до унікального `id` звичайні фільтри |
+| Чужа задача → 404, а не 403 | 403 підтверджував би, що задача з таким id існує; з однаковим 404 перебір id нічого не дає (IDOR) |
+| `ownerId` лише з токена: `@CurrentUser()` → `{ ...dto, ownerId }` | Тіло й URL контролює клієнт, підписаний токен — ні. Два рубежі: `forbidNonWhitelisted` (поле в тілі → 400) і порядок спреду (значення з токена перекриває) |
+| `PrismaExceptionFilter` як `APP_FILTER`, на базі `BaseExceptionFilter` | Помилки Prisma перекладаються на HTTP в одному місці, без `try/catch` у сервісах: `P2025` → 404, `P2002` → 409. Інші коди лишаються 500 зі стеком — це баги, які треба бачити. `useClass`, а не `new`: Nest впорскує HTTP-адаптер, без якого `BaseExceptionFilter` не запише відповідь. `APP_FILTER`, а не `main.ts` — з тієї ж причини, що й `APP_PIPE` |
+| `ParseIntPipe` на `:id` | `"abc"` → 400. Без нього `transform` дав би `NaN`, і запит упав би 500 у Prisma |
+| `UpdateTaskDto` написано руками, а не `PartialType` | `PartialType` живе в `@nestjs/mapped-types` або `@nestjs/swagger`; тягнути пакет заради одного класу не варто. На етапі Swagger — `PartialType` з `@nestjs/swagger` |
+| `@ValidateIf(v => v !== undefined)` для `title` і `status` у PATCH | `@IsOptional()` пропускає і `null`, а колонки `NOT NULL`: `{"title":null}` дав би 500 з Prisma замість 400 |
+| `@Trim()` + `@IsNotEmpty()` для `title` і `description`; «опису немає» — лише `null` | `"   "` не стає задачею без назви. Одне значення для порожнього опису замість двох (`""` і `null`) |
 
 ## Troubleshooting
 
@@ -608,15 +688,54 @@ guard глобальний і закриває все, що не позначе�
 зупинилася під час роботи API. `docker compose start db`; перезапуск API не потрібен, пул
 перепідключиться сам. Захищені маршрути на кшталт `/auth/me` при цьому працюють: guard у базу не ходить.
 
-**Register з паролем `"1"` повертає 201** — валідація не працює: DTO в контролері імпортовано
-як `import type`, або `ValidationPipe` не зареєстровано (`APP_PIPE` в `AppModule`).
+**Register з паролем `"1"` повертає 201** — валідація не працює: `ValidationPipe` не зареєстровано
+(`APP_PIPE` в `AppModule`).
+
+**`property email should not exist` на правильне тіло** — DTO в контролері імпортовано як
+`import type`: у метаданих параметра немає класу, і для пайпа кожне поле зайве. Потрібен
+звичайний `import`. Build і lint цієї помилки не бачать.
 
 **`Nest can't resolve dependencies of the AuthGuard (?, Reflector)`** — `APP_GUARD` зареєстровано
 в модулі без `JwtModule` (наприклад, в `AppModule`). Він має бути в `AuthModule`.
 
+### Задачі
+
+**`Nest can't resolve dependencies of the TasksService (?). Please make sure that the argument PrismaService at index [0]…`** —
+`TasksModule` не імпортує `PrismaModule` (він не `@Global()`). «Index [0]» — перший параметр конструктора.
+
+**Маршрутів `/tasks` немає в лозі старту** (немає рядків `Mapped {/tasks, …}`) — `TasksModule`
+не додано в `imports` `AppModule`.
+
+**`PATCH` / `DELETE` чужої або неіснуючої задачі дає 500, у лозі `PrismaClientKnownRequestError` з `code: 'P2025'`** —
+`PrismaExceptionFilter` не зареєстровано: перевір `{ provide: APP_FILTER, useClass: PrismaExceptionFilter }`
+у `providers` `AppModule`. Сама задача при цьому не змінюється — зламана лише відповідь.
+
+**`property title should not exist` на правильне тіло `POST /tasks`** — `CreateTaskDto` імпортовано
+в контролері як `import type` (див. «Авторизація» вище). Якщо ж `should not exist` приходить на поле,
+якого справді немає в DTO (`ownerId`), — це очікувана поведінка `forbidNonWhitelisted`.
+
+**`GET /tasks/2147483648` дає 500, у лозі `code: 'P2020'`, `originalCode: '22003'`** — id більший за
+межу колонки `integer`. Відоме обмеження, див. нижче.
+
+**curl-сесія раптом віддає 401 замість очікуваного 404** — змінна з токеном порожня (новий термінал)
+або токен прострочився: повтори login. Перевірити: `echo "${TOKEN:0:16}"`.
+
+**Створеної задачі не видно в DBeaver** — DBeaver показує знімок на момент відкриття: F5 / Refresh.
+Що INSERT справді був, видно з лічильника: `SELECT last_value FROM tasks_id_seq;`. Дірки в id
+після видалень — норма: `autoincrement` гарантує унікальність, а не суцільність.
+
+**У стеку `dist/tasks/tasks.service.js:37`, а не `src/…ts`** — застосунок запущено як `node dist/main`
+(так працює `start:prod`): без `--enable-source-maps` Node показує рядки скомпільованого JS.
+`npm run start:dev` (`nest start`) додає цей прапорець сам. Шукай місце за назвою методу.
+
 ## Відомі обмеження
 
-- Немає CRUD задач — заплановано на наступний етап.
+- `id` у шляху більший за 2 147 483 647 (межа `integer`) → 500 (Prisma `P2020`, PostgreSQL `22003`).
+  `ParseIntPipe` пропускає будь-яке ціле. Закривається маленьким пайпом з перевіркою діапазону → 400.
+- `GET /tasks` без пагінації, фільтрів і сортування: повертає всі власні задачі за зростанням `id`.
+- Текст 404 відрізняється: `GET /tasks/:id` → `Task not found` (сервіс), `PATCH` / `DELETE` →
+  `Resource not found` (фільтр Prisma). Статус однаковий, і жоден текст не розкриває, чи існує чужа задача.
+- `message` у 400 буває двох форм: рядок від `ParseIntPipe` і масив від `ValidationPipe`.
 - `GET /health` не перевіряє базу: її стан перевіряється лише на старті. Якщо база впаде
   під час роботи, `/health` і далі віддає 200, а login — 500. Важливо для healthcheck при деплої.
 - e2e потребують запущеної бази; окремої тестової бази поки немає (e2e і seed ділять одну).
@@ -657,7 +776,14 @@ guard глобальний і закриває все, що не позначе�
   - [x] `JWT_SECRET`, `JWT_EXPIRES_IN_SECONDS` у валідації env; seed зі справжніми хешами
   - [x] перевірки 400 / 401 / 409 і навмисні збої (немає секрету, прострочений токен, база впала)
   - [x] тест після практики — 9 / 10 (14.11)
-- [ ] **15.10** CRUD `Task`, DTO-валідація, обробка помилок, перевірка ownership — 🔴 прострочено
+- [x] **15.10** CRUD `Task`, DTO-валідація, обробка помилок, перевірка ownership — ✅ 15.11 (із запізненням)
+  - [x] `TasksModule`: `GET` / `POST /tasks`, `GET` / `PATCH` / `DELETE /tasks/:id` (204)
+  - [x] ownership у `where` кожного запиту: чужа задача → 404 на `GET`, `PATCH`, `DELETE`; `ownerId` лише з токена
+  - [x] `CreateTaskDto` / `UpdateTaskDto`: `trim`, межі довжини, enum статусу, `null` у PATCH; `ParseIntPipe` на `:id`
+  - [x] `PrismaExceptionFilter` (`APP_FILTER`): `P2025` → 404, `P2002` → 409, решта → 500 зі стеком
+  - [x] 5 unit-тестів сервісу (27 → 32); тест ловить прибраний з `where` `ownerId`
+  - [x] curl-перевірки (CRUD, чуже, вісім 400, 401) і навмисні збої (без фільтра, id поза `integer`, `import type` для DTO)
+  - [ ] тест після практики — після PR
 - [ ] **20.10** Уніфіковане логування (request ID, method, path, status, duration) — 🔴 прострочено
 - [ ] **25.10** Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e — 🔴 прострочено
 - [ ] **31.10** Dockerfile і Docker Compose, clean start за README, демо — 🔴 прострочено
