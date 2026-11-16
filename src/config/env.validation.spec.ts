@@ -19,6 +19,7 @@ describe('validateEnv', () => {
     expect(config.NODE_ENV).toBe(Environment.Development);
     expect(config.PORT).toBe(3000);
     expect(config.JWT_EXPIRES_IN_SECONDS).toBe(3600);
+    expect(config.LOG_LEVEL).toBe('log');
   });
 
   it('converts string values to field types', () => {
@@ -27,11 +28,13 @@ describe('validateEnv', () => {
       NODE_ENV: 'production',
       PORT: '8080',
       JWT_EXPIRES_IN_SECONDS: '120',
+      LOG_LEVEL: 'debug',
     });
 
     expect(config.NODE_ENV).toBe(Environment.Production);
     expect(config.PORT).toBe(8080);
     expect(config.JWT_EXPIRES_IN_SECONDS).toBe(120);
+    expect(config.LOG_LEVEL).toBe('debug');
   });
 
   it('drops variables that are not declared in EnvironmentVariables', () => {
@@ -49,6 +52,7 @@ describe('validateEnv', () => {
       'DATABASE_URL',
       'JWT_EXPIRES_IN_SECONDS',
       'JWT_SECRET',
+      'LOG_LEVEL',
       'NODE_ENV',
       'PORT',
     ]);
@@ -112,6 +116,16 @@ describe('validateEnv', () => {
       'JWT_EXPIRES_IN_SECONDS is below 60',
       { ...REQUIRED_ENV, JWT_EXPIRES_IN_SECONDS: '30' },
       /JWT_EXPIRES_IN_SECONDS/,
+    ],
+    [
+      'LOG_LEVEL is unknown',
+      { ...REQUIRED_ENV, LOG_LEVEL: 'banana' },
+      /LOG_LEVEL/,
+    ],
+    [
+      'LOG_LEVEL is upper case',
+      { ...REQUIRED_ENV, LOG_LEVEL: 'WARN' },
+      /LOG_LEVEL/,
     ],
   ])('throws when %s', (_case, input, message) => {
     expect(() => validateEnv(input)).toThrow(message);

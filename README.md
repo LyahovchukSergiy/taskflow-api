@@ -375,6 +375,7 @@ Compose бере з `.env` (`POSTGRES_*`); якщо змінної немає, �
 | `DATABASE_URL` | так | — | `postgresql://` або `postgres://` URL; хост без TLD (`localhost`, `db`) дозволено | Рядок підключення; логін, пароль і база мають збігатися з `POSTGRES_*`. Читають Prisma CLI і seed (через `prisma7.config.ts`) та Nest (`PrismaService`). **Секрет** |
 | `JWT_SECRET` | так | — | рядок ≥ 32 символів; генерувати `openssl rand -hex 32` | Ключ HMAC (HS256) для підпису й перевірки access-токенів; читає Nest (`JwtModule`). Зміна ключа робить усі видані токени невалідними. **Секрет** |
 | `JWT_EXPIRES_IN_SECONDS` | ні | `3600` | ціле число ≥ 60 | Час життя access-токена в секундах; читає Nest (`JwtModule`) |
+| `LOG_LEVEL` | ні | `log` | `fatal` \| `error` \| `warn` \| `log` \| `debug` \| `verbose` (малими літерами) | Найдокладніший рівень, який ще друкується: `warn` залишає `fatal`, `error`, `warn`. Читає Nest (`main.ts`) |
 | `SEED_USER_PASSWORD` | так (seed) | — | рядок | Пароль демо-користувачів `alice@` і `bob@`; читає лише `prisma/seed.ts`, API її не бачить. Не секрет, але й не в коді |
 
 Змінні, які читає застосунок, валідуються на старті (`src/config/env.validation.ts`):

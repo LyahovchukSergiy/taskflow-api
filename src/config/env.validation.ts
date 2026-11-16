@@ -1,7 +1,9 @@
+import type { LogLevel } from '@nestjs/common';
 import { Expose, plainToInstance } from 'class-transformer';
 import {
   validateSync,
   IsEnum,
+  IsIn,
   IsInt,
   IsString,
   IsUrl,
@@ -9,6 +11,7 @@ import {
   MinLength,
   Max,
 } from 'class-validator';
+import { LOG_LEVEL_ORDER } from '../common/logging/log-levels';
 
 /** Runtime environment the application is started in. */
 export enum Environment {
@@ -69,6 +72,16 @@ export class EnvironmentVariables {
   @Min(60)
   @Expose()
   JWT_EXPIRES_IN_SECONDS: number = 3600;
+
+  /**
+   * Most verbose log level that is still printed; see `logLevelsFrom()`.
+   *
+   * Validated against the list instead of passed through: a typo such as
+   * `wran` must stop startup, not leave the logger silently misconfigured.
+   */
+  @IsIn(LOG_LEVEL_ORDER)
+  @Expose()
+  LOG_LEVEL: LogLevel = 'log';
 }
 
 /**
