@@ -1,8 +1,10 @@
 import { Module, ValidationPipe } from '@nestjs/common';
+import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_PIPE } from '@nestjs/core';
 import { AuthModule } from './auth/auth.module';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
+import { RequestLoggingMiddleware } from './common/logging/request-logging.middleware';
 import { validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
 import { TasksModule } from './tasks/tasks.module';
@@ -37,4 +39,11 @@ import { TasksModule } from './tasks/tasks.module';
     },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  // Middleware has no APP_* token; this is its AppModule-level registration,
+  // so e2e tests (which skip main.ts) log requests like the real app.
+  configure(consumer: MiddlewareConsumer): void {
+    // Every route, including /health and unknown paths.
+    consumer.apply(RequestLoggingMiddleware).forRoutes('*');
+  }
+}
