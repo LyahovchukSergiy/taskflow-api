@@ -4,9 +4,9 @@
 Мета Цілі 1: CRUD-сервіс однієї сутності `Task` з реєстрацією, login і JWT-авторизацією
 на TypeScript / NestJS / PostgreSQL, запуск через Docker Compose.
 
-> Статус на 15.11.2026: **закрито 5 етапів з 8** (каркас і `GET /health`; конфігурація й request flow;
-> PostgreSQL + Prisma; авторизація: register, login, JWT, guard; CRUD задач з перевіркою власника).
-> Етапи 6–8 прострочені: дедлайн Цілі 1 (31.10.2026) минув.
+> Статус на 16.11.2026: **закрито 6 етапів з 8** (каркас і `GET /health`; конфігурація й request flow;
+> PostgreSQL + Prisma; авторизація: register, login, JWT, guard; CRUD задач з перевіркою власника;
+> уніфіковане логування з request ID). Етапи 7–8 прострочені: дедлайн Цілі 1 (31.10.2026) минув.
 
 ---
 
@@ -156,15 +156,15 @@ sequenceDiagram
 ### Шлях запиту: `PATCH /tasks/42`
 
 Шари перед контролером можуть зупинити запит; будь-який виняток перетворює на HTTP-відповідь
-exception filter. Middleware та interceptor з'являться на етапі логування (20.10).
+exception filter. Middleware стоїть першим і пише рядок логу, коли відповідь уже відправлено, —
+хто б її не сформував, тож лог отримують і 401 від guard, і 404/500 від filter.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client
-    participant MW as Middleware
+    participant MW as RequestLoggingMiddleware
     participant G as AuthGuard
-    participant I as Interceptor
     participant P as Pipes
     participant Ctrl as TasksController
     participant S as TasksService
@@ -172,15 +172,13 @@ sequenceDiagram
     participant F as Exception filters
 
     C->>MW: PATCH /tasks/42 + JWT + body
-    Note over MW: request ID (20.10)
-    MW->>G: request
+    Note over MW: request ID, X-Request-Id header,<br/>start timer, subscribe to 'finish'
+    MW->>G: next()
     alt JWT missing or invalid
         G-->>F: UnauthorizedException
         F-->>C: 401 Unauthorized
     end
-    G->>I: request.user = { id, email }
-    Note over I: start timer (20.10)
-    I->>P: request
+    G->>P: request.user = { id, email }
     alt id is not a number or body breaks UpdateTaskDto
         P-->>F: BadRequestException
         F-->>C: 400 Bad Request
@@ -191,20 +189,18 @@ sequenceDiagram
     alt one row updated
         DB-->>S: task
         S-->>Ctrl: task
-        Ctrl-->>I: result
-        Note over I: log method, path, status, duration (20.10)
-        I-->>C: 200 OK + JSON
+        Ctrl-->>C: 200 OK + JSON
     else 0 rows, task missing or owned by another user
         DB-->>F: PrismaClientKnownRequestError P2025
         F-->>C: 404 Not Found via PrismaExceptionFilter
     end
+    Note over MW: res 'finish' (any branch above):<br/>one log line with requestId, method,<br/>path, statusCode, durationMs
 ```
 
 | Шар | Відповідальність | Етап |
 |---|---|---|
-| Middleware | Сирий запит до роутингу: request ID | 20.10 |
+| Middleware | Найперший шар: request ID, таймер, рядок логу на подію `finish` (`RequestLoggingMiddleware`) | ✅ |
 | Guard | Пускати чи ні: перевірка JWT → 401 (`AuthGuard`, глобальний) | ✅ |
-| Interceptor | Обгортка «до/після»: duration, лог запиту | 20.10 |
 | Pipe | Валідація й перетворення вхідних даних → 400: `ParseIntPipe` для `:id`, `ValidationPipe` (глобальний) для DTO | ✅ |
 | Controller | Транспорт: шлях, метод, статус; бере `id`, тіло і `@CurrentUser()`; без бізнес-логіки | ✅ |
 | Service | Бізнес-логіка й ownership: власник у `where` кожного запиту; не знає про HTTP | ✅ |
@@ -232,11 +228,16 @@ prisma/
 ├── migrations/          # SQL-міграції (у git, рев'юються як код)
 └── seed.ts              # ідемпотентні демо-дані: 2 користувачі × 3 задачі
 src/
-├── main.ts              # точка входу, bootstrap застосунку, shutdown hooks
-├── app.module.ts        # кореневий модуль: ConfigModule, HealthModule, AuthModule, TasksModule, APP_PIPE, APP_FILTER
+├── main.ts              # точка входу, bootstrap, ConsoleLogger (формат за NODE_ENV, рівні за LOG_LEVEL), shutdown hooks
+├── app.module.ts        # кореневий модуль: ConfigModule, HealthModule, AuthModule, TasksModule, APP_PIPE, APP_FILTER, middleware
 ├── common/
-│   └── filters/
-│       └── prisma-exception.filter.ts  # P2025 → 404, P2002 → 409, решта → 500 зі стеком
+│   ├── filters/
+│   │   └── prisma-exception.filter.ts  # P2025 → 404, P2002 → 409, решта → 500 зі стеком
+│   └── logging/
+│       ├── log-levels.ts               # LOG_LEVEL_ORDER, logLevelsFrom(): поріг → список рівнів
+│       ├── log-levels.spec.ts
+│       ├── request-logging.middleware.ts  # request ID + рядок логу на кожен запит
+│       └── request-logging.middleware.spec.ts
 ├── tasks/
 │   ├── tasks.module.ts         # imports PrismaModule
 │   ├── tasks.controller.ts     # GET/POST /tasks, GET/PATCH/DELETE /tasks/:id
@@ -534,6 +535,51 @@ curl -s localhost:3000/tasks/abc -H "$AUTH"
 | 409 | email уже зареєстрований | `AuthService.register` (Prisma `P2002`) | `{"message":"Email is already registered","error":"Conflict","statusCode":409}` |
 | 500 | непередбачене: впала база, невідомий код Prisma тощо | вбудований exception filter | `{"statusCode":500,"message":"Internal server error"}` — деталі лише в лозі сервера |
 
+Кожна відповідь, включно з помилками, має заголовок `X-Request-Id` — з ним запит знаходиться в лозі
+(див. «Логування»).
+
+## Логування
+
+Один рядок логу на кожен HTTP-запит, з контекстом `HTTP` і текстом `request completed`.
+Пише його `RequestLoggingMiddleware`, коли відповідь уже відправлено (подія `finish`), тож рядок
+отримують усі шляхи: успіх, 401 від guard, 400 від pipe, 404/500 від filter, невідомий маршрут.
+
+**Поля — рівно п'ять (allowlist):**
+
+| Поле | Звідки | Приклад |
+|---|---|---|
+| `requestId` | вхідний `X-Request-Id`, якщо відповідає `^[A-Za-z0-9-]{1,64}$`, інакше `randomUUID()` | `demo-001`, `3f1c9a2e-…` |
+| `method` | `req.method` | `GET` |
+| `path` | `req.originalUrl` **без query string** | `/tasks/7` |
+| `statusCode` | `res.statusCode` на момент `finish` | `404` |
+| `durationMs` | `process.hrtime.bigint()` (монотонний годинник), до 0,1 мс | `6.2` |
+
+Той самий `requestId` повертається клієнту в заголовку `X-Request-Id`.
+
+**Рівень — за статусом:** 5xx → `error` (наш збій), 4xx → `warn` (помилка клієнта, сервер відповів
+правильно), решта → `log`. Фільтр «лише error» показує тільки справжні проблеми.
+
+**Формат — за `NODE_ENV`:**
+
+```text
+# development, test — текст в один рядок
+[Nest] 4120  - 11/16/2026, 1:16:16 PM    WARN [HTTP] request completed { requestId: 'd7713cb9-…', method: 'GET', path: '/tasks/999', statusCode: 404, durationMs: 10.5 }
+
+# production — один JSON-об'єкт на рядок, поля запиту в корені (flattenParams)
+{"level":"warn","pid":1,"timestamp":1794827788215,"message":"request completed","context":"HTTP","requestId":"find-me-42","method":"GET","path":"/tasks/1","statusCode":401,"durationMs":0.3}
+```
+
+**Рівні — за `LOG_LEVEL`** (`fatal` | `error` | `warn` | `log` | `debug` | `verbose`): друкується
+вказаний рівень і все серйозніше. `LOG_LEVEL=warn` залишає `fatal`, `error`, `warn` — зникають і рядки
+старту, і успішні запити. Тимчасово без зміни `.env`: `LOG_LEVEL=debug npm run start:dev`.
+
+**Що не логується ніколи:** тіло запиту (паролі), заголовки (`Authorization: Bearer …`), query string
+(`?token=…`). Middleware їх не читає, тож потрапити в лог вони не можуть. Другий рубіж — `redact` логера:
+ключі `password`, `accessToken`, `authorization` у будь-якому залогованому об'єкті замінюються на
+`[REDACTED]`. Перевірка: `grep -c 'eyJ' <лог>` (так починається будь-який JWT) має дати `0`.
+
+`warn` і `error` ідуть у stderr, решта — у stdout. Щоб зберегти весь лог у файл: `… 2>&1 | tee /tmp/taskflow.log`.
+
 ## Прийняті технічні рішення
 
 | Рішення | Причина |
@@ -585,6 +631,14 @@ curl -s localhost:3000/tasks/abc -H "$AUTH"
 | `UpdateTaskDto` написано руками, а не `PartialType` | `PartialType` живе в `@nestjs/mapped-types` або `@nestjs/swagger`; тягнути пакет заради одного класу не варто. На етапі Swagger — `PartialType` з `@nestjs/swagger` |
 | `@ValidateIf(v => v !== undefined)` для `title` і `status` у PATCH | `@IsOptional()` пропускає і `null`, а колонки `NOT NULL`: `{"title":null}` дав би 500 з Prisma замість 400 |
 | `@Trim()` + `@IsNotEmpty()` для `title` і `description`; «опису немає» — лише `null` | `"   "` не стає задачею без назви. Одне значення для порожнього опису замість двох (`""` і `null`) |
+| Логер — вбудований `ConsoleLogger` + власний `RequestLoggingMiddleware`, не Pino (16.11.2026) | 0 нових залежностей і ~50 рядків, які видно цілком. Nest 12 сам дає JSON, `flattenParams` і `redact`. Pino за замовчуванням логує заголовки (разом з `Authorization`) і URL з query — його довелося б налаштовувати. Ціна рішення — request ID лише в HTTP-рядку (див. «Відомі обмеження») |
+| Allowlist полів у middleware, `redact` лише другим рубежем | `redact` — це denylist: нове чутливе поле, про яке забули, витече. Allowlist безпечний за побудовою: middleware не читає body, headers (крім `X-Request-Id`) і query |
+| Лог у `res.on('finish')`, а не одразу в `use` | Middleware виконується до guard, pipe і контролера — статус і тривалість відомі лише після відправки відповіді. Один обробник покриває всі шляхи, включно з 401 і 500 |
+| Middleware в `AppModule.configure()`, а не `app.use()` у `main.ts` | Як `APP_PIPE` / `APP_FILTER`: e2e будують застосунок з `AppModule` без `main.ts`. Токена `APP_MIDDLEWARE` немає — `configure` і є реєстрацією на рівні модуля |
+| Вхідний `X-Request-Id` приймається лише за `^[A-Za-z0-9-]{1,64}$` | Заголовок від клієнта — недовірені дані: мегабайтний рядок роздує логи, `\n` дозволить підробити «чужий» рядок у текстовому лозі (log injection) |
+| Формат за `NODE_ENV` (production → JSON), без окремої `LOG_FORMAT` | У Docker і на Render буде `NODE_ENV=production`; зайва змінна — ще одне місце, де можна помилитися |
+| `bufferLogs: true` + `useLogger()` після `NestFactory.create` | `LOG_LEVEL` читається з провалідованого `ConfigService`, який з'являється лише після створення застосунку. Буфер не дає першим рядкам старту вийти в іншому форматі |
+| `LOG_LEVEL_ORDER` — власна константа з `as const satisfies readonly LogLevel[]` | Nest тримає такий список внутрішньо, але не експортує й упорядковує навпаки. Одна константа для валідації env, `logLevelsFrom()` і тестів |
 
 ## Troubleshooting
 
@@ -729,6 +783,34 @@ guard глобальний і закриває все, що не позначе�
 (так працює `start:prod`): без `--enable-source-maps` Node показує рядки скомпільованого JS.
 `npm run start:dev` (`nest start`) додає цей прапорець сам. Шукай місце за назвою методу.
 
+### Логування
+
+**Як знайти запит за ID.** Клієнт показує `X-Request-Id` з відповіді (`curl -i` або заголовки у Flutter).
+Локально: `grep '<id>' /tmp/taskflow.log` (лог, записаний через `2>&1 | tee`); після етапу Docker —
+`docker compose logs api | grep '<id>'`. Рядок дає method, path, status і тривалість.
+
+**Знайшов рядок зі `statusCode: 500` — де причина?** Рядком **вище** за часом —
+`ERROR [ExceptionsHandler]` зі стектрейсом: filter обробляє помилку до відправки відповіді, а HTTP-рядок
+пишеться після. Request ID у стектрейсі немає (див. «Відомі обмеження»), тож зіставляй за часом і шляхом.
+У стектрейсі шукай `code`: `ECONNREFUSED` — база недоступна (див. «База й Prisma»), `P2xxx` — код Prisma.
+
+**Запиту немає в лозі** — клієнт обірвав з'єднання до кінця відповіді: подія `finish` не настала
+(лише `close`), і рядок не пишеться. Інша причина — рівень: при `LOG_LEVEL=error` зникають і 2xx, і 4xx.
+
+**Рядків `[HTTP]` немає взагалі** — middleware не підключено: `AppModule` має `implements NestModule`,
+а метод називатися саме `configure` (Nest шукає його за назвою).
+
+**В e2e-виводі немає рядків `[HTTP]`** — так і має бути: `@nestjs/testing` підміняє логер на
+`TestingLogger`, який глушить `log` і `warn` і друкує лише `error`. Middleware при цьому працює
+(заголовок `X-Request-Id` у відповіді є).
+
+**Об'єкт у лозі «драбиною» на кілька рядків** — у `ConsoleLogger` немає `compact: true` (`main.ts`).
+
+**Перші рядки старту в іншому форматі, ніж решта** — немає `bufferLogs: true` у `NestFactory.create`.
+
+**`Validation failed for env: … property LOG_LEVEL has failed the following constraints: isIn`** —
+значення не з шести дозволених або не малими літерами (`WARN` не пройде, потрібно `warn`).
+
 ## Відомі обмеження
 
 - `id` у шляху більший за 2 147 483 647 (межа `integer`) → 500 (Prisma `P2020`, PostgreSQL `22003`).
@@ -750,7 +832,13 @@ guard глобальний і закриває все, що не позначе�
 - Немає rate limiting на `/auth/login` і `/auth/register` — перебір паролів і email обмежує лише
   повільність argon2.
 - `email` в базі унікальний з урахуванням регістру; однаковий регістр забезпечує нормалізація в DTO.
-- Немає структурованого логування — етап до 20.10.2026.
+- Request ID є лише в HTTP-рядку, а не в усіх логах запиту: стектрейс 500 від `ExceptionsHandler`
+  пов'язаний із запитом тільки часом. Шлях розширення — `AsyncLocalStorage` (`node:async_hooks`) або
+  перехід на Pino (`nestjs-pino`), який робить це з коробки.
+- Помилка валідації env на старті друкується текстом навіть при `NODE_ENV=production`: вона виникає
+  всередині `NestFactory.create`, ще до `useLogger`, і буфер скидає стандартний логер Nest. Застосунок
+  однаково не стартує, а рядок видно в логах платформи — лише без фільтрів за полями.
+- Запит, який клієнт обірвав до кінця відповіді, не потрапляє в лог (немає події `finish`).
 - Немає Swagger — етап до 25.10.2026.
 
 ## Журнал етапів (Ціль 1)
@@ -785,6 +873,13 @@ guard глобальний і закриває все, що не позначе�
   - [x] 5 unit-тестів сервісу (27 → 32); тест ловить прибраний з `where` `ownerId`
   - [x] curl-перевірки (CRUD, чуже, вісім 400, 401) і навмисні збої (без фільтра, id поза `integer`, `import type` для DTO)
   - [x] тест після практики — 7 / 10 (15.11)
-- [ ] **20.10** Уніфіковане логування (request ID, method, path, status, duration) — 🔴 прострочено
+- [x] **20.10** Уніфіковане логування: рівні, request ID, method / path / status / duration — ✅ 16.11 (із запізненням)
+  - [x] рішення: вбудований `ConsoleLogger` + власний middleware, не Pino
+  - [x] `LOG_LEVEL` у валідації env; `logLevelsFrom()`; текст у development, JSON у production (`flattenParams`, `redact`)
+  - [x] `RequestLoggingMiddleware`: `X-Request-Id` (вхідний — лише валідний), рядок на `finish`, 5xx error / 4xx warn
+  - [x] 13 unit-тестів (32 → 45): `LOG_LEVEL`, `logLevelsFrom`, middleware з фейковими `req` / `res`
+  - [x] ручні перевірки: свій і невалідний ID, 200 / 400 / 401 / 404 / невідомий маршрут, пошук за ID у JSON
+  - [x] навмисні збої: база впала → 500 + стектрейс, `LOG_LEVEL=banana`; пароль, JWT, `Authorization` у лозі — 0
+  - [ ] тест після практики
 - [ ] **25.10** Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e — 🔴 прострочено
 - [ ] **31.10** Dockerfile і Docker Compose, clean start за README, демо — 🔴 прострочено
