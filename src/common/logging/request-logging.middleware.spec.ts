@@ -5,13 +5,24 @@ import { RequestLoggingMiddleware } from './request-logging.middleware';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** Just enough of an Express request for the middleware. */
+/**
+ * Just enough of an Express request for the middleware, plus the secrets a real
+ * login request carries: if the middleware ever logs body, headers or query,
+ * the exact log assertion below fails.
+ */
 function fakeReq(headers: Record<string, string> = {}): Request {
+  const allHeaders: Record<string, string> = {
+    authorization: 'Bearer secret.jwt.token',
+    ...headers,
+  };
   return {
     method: 'POST',
     originalUrl: '/auth/login?debug=1',
+    body: { email: 'alice@example.com', password: 'secret-password' },
+    query: { debug: '1' },
+    headers: allHeaders,
     // Express looks headers up case-insensitively; Node stores them lower-cased.
-    get: (name: string) => headers[name.toLowerCase()],
+    get: (name: string) => allHeaders[name.toLowerCase()],
   } as unknown as Request;
 }
 
@@ -73,7 +84,7 @@ describe('RequestLoggingMiddleware', () => {
     );
   });
 
-  it('logs method, path without query, status and duration on finish', () => {
+  it('logs only the allowlisted fields on finish', () => {
     const res = fakeRes(201);
 
     middleware.use(fakeReq(), res as unknown as Response, jest.fn());
@@ -83,13 +94,20 @@ describe('RequestLoggingMiddleware', () => {
 
     res.emit('finish');
 
-    expect(logSpy).toHaveBeenCalledWith('request completed', {
-      requestId: expect.stringMatching(UUID) as unknown,
-      method: 'POST',
-      path: '/auth/login',
-      statusCode: 201,
-      durationMs: expect.any(Number) as unknown,
-    });
+    // Strict: also fails on an extra key whose value is `undefined`,
+    // which `toHaveBeenCalledWith` would silently ignore.
+    expect(logSpy.mock.calls).toStrictEqual([
+      [
+        'request completed',
+        {
+          requestId: expect.stringMatching(UUID) as unknown,
+          method: 'POST',
+          path: '/auth/login',
+          statusCode: 201,
+          durationMs: expect.any(Number) as unknown,
+        },
+      ],
+    ]);
   });
 
   it.each([
