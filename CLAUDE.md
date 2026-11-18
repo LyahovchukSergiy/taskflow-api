@@ -75,12 +75,12 @@ Kubernetes у продакшені, AI-інтеграції.
 | 15.09.2026 | PostgreSQL + Prisma; моделі `User` і `Task` (`title`, `description`, `status`, `ownerId`); migration і seed | ✅ виконано 11.11 (із запізненням) |
 | 30.09.2026 | `register` / `login`, хешування паролів, JWT, auth guard | ✅ виконано 14.11 (із запізненням) |
 | 15.10.2026 | CRUD `Task`, DTO-валідація, єдина обробка помилок, перевірка ownership | ✅ виконано 15.11 (із запізненням) |
-| 20.10.2026 | Уніфіковане логування: рівні, request ID, method/path/status/duration | 🔴 прострочено |
+| 20.10.2026 | Уніфіковане логування: рівні, request ID, method/path/status/duration | ✅ виконано 16.11 (із запізненням) |
 | 25.10.2026 | Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e | 🔴 прострочено |
 | 31.10.2026 | Dockerfile і Docker Compose, clean start за README, демо | 🔴 прострочено |
 
 Легенда: ✅ виконано · 🟡 частково · ⬜ не розпочато · 🔴 прострочено (дедлайн минув, етап не закрито).
-Статуси актуальні на **15.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
+Статуси актуальні на **16.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
 локально в `docs/pdp/progress.md`.
 
 **Definition of Done для Цілі 1:**
@@ -178,10 +178,10 @@ npm run test:e2e           # end-to-end тести
 | Ownership — `ownerId` у `where` кожного запиту задач, чужа задача → 404 (не 403) | Один SQL без окремого `if`, який можна забути; 404 не розкриває існування чужої задачі. `ownerId` лише з токена (`@CurrentUser()`), у DTO його немає |
 | `PrismaExceptionFilter` як `APP_FILTER` (`useClass`) | `P2025` → 404, `P2002` → 409 в одному місці, без `try/catch` у сервісах; невідомі коди лишаються 500 зі стеком |
 | `UpdateTaskDto` руками до етапу Swagger | `PartialType` потребує `@nestjs/mapped-types` або `@nestjs/swagger`; на етапі 25.10 — з `@nestjs/swagger` |
+| Логер — вбудований `ConsoleLogger` + власний `RequestLoggingMiddleware` (не Pino), рішення 16.11.2026 | 0 нових залежностей, ~50 рядків коду, які автор пояснює сам; Nest 12 дає JSON, `flattenParams` і `redact` з коробки. Allowlist полів у middleware: секрети не логуються за побудовою. Відоме обмеження: request ID лише в HTTP-рядку; якщо знадобиться ID у всіх логах запиту — перехід на Pino (AsyncLocalStorage) |
 
 ### Відкриті — потребують рішення автора або ментора
 
-- **Логер:** вбудований Nest Logger чи Pino. Блокує етап 20.10.
 - **Видимість репозиторію:** зараз private. Для вимоги «CI блокує merge» (етап 31.12)
   потрібен або public-репозиторій, або платний план GitHub — на GitHub Free branch
   protection недоступний у приватних репозиторіях.
