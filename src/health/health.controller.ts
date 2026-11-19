@@ -11,6 +11,7 @@ import type { HealthStatus } from './health.service';
 export class HealthController {
   constructor(private readonly healthService: HealthService) {}
 
+  /** Liveness check: 200 while the API process is up. */
   @Get()
   check(): HealthStatus {
     return this.healthService.check();

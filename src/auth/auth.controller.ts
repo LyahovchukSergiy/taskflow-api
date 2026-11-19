@@ -18,19 +18,23 @@ import { RegisterDto } from './dto/register.dto';
 import { Public } from './public.decorator';
 
 /** HTTP layer for auth: path, method, status code. Rules live in AuthService. */
+// `/** */` on a method becomes its Swagger UI summary (CLI plugin, introspectComments):
+// written for API users. Developer notes are `//` BELOW it, never above: the plugin
+// expects the method's text to start with `/**`, otherwise the summary is lost.
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  /** 201 with the new user, without the password hash. */
+  /** Register a new user. The response never contains the password hash. */
   @Public()
   @Post('register')
   register(@Body() dto: RegisterDto): Promise<PublicUser> {
     return this.authService.register(dto);
   }
 
-  /** Login creates nothing, so 200 instead of the POST default 201. */
+  /** Log in and get a JWT: paste it into Authorize, without "Bearer". */
+  // Login creates nothing, so 200 instead of the POST default 201.
   @Public()
   @Post('login')
   @HttpCode(HttpStatus.OK)
@@ -38,7 +42,8 @@ export class AuthController {
     return this.authService.login(dto);
   }
 
-  /** Protected: shows whom the token belongs to. No database query. */
+  /** Show the user the token belongs to. */
+  // No database query: AuthGuard has already put the user on the request.
   @ApiBearerAuth()
   @Get('me')
   me(@CurrentUser() user: AuthUser): AuthUser {
