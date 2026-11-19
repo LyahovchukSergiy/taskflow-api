@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { ConsoleLogger, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { logLevelsFrom } from './common/logging/log-levels';
 import { Environment, EnvironmentVariables } from './config/env.validation';
@@ -34,6 +35,21 @@ async function bootstrap(): Promise<void> {
       redact: ['password', 'accessToken', 'authorization'],
       logLevels: logLevelsFrom(config.get('LOG_LEVEL', { infer: true })),
     }),
+  );
+
+  // OpenAPI document generated from controllers and DTOs.
+  // UI: /docs, raw JSON: /docs-json. Lives here, not in AppModule, so e2e tests
+  // (which boot AppModule without main.ts) do not build it.
+  // Routes are registered straight on Express before init, so they bypass the
+  // JWT guard and the request logging middleware.
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle('TaskFlow API')
+    .setDescription('Learning project: JWT auth and CRUD of own tasks')
+    .setVersion('0.1')
+    .addBearerAuth()
+    .build();
+  SwaggerModule.setup('docs', app, () =>
+    SwaggerModule.createDocument(app, swaggerConfig),
   );
 
   const port = config.get('PORT', { infer: true });
