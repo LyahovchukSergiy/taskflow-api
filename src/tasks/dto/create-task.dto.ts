@@ -6,6 +6,7 @@ import {
   MaxLength,
 } from 'class-validator';
 import { TaskStatus } from '../../generated/prisma/client';
+import { IfPresent } from './if-present.decorator';
 import { Trim } from './trim.decorator';
 
 /** Body of POST /tasks. `ownerId` is deliberately absent: it comes from the token. */
@@ -26,8 +27,9 @@ export class CreateTaskDto {
   @MaxLength(2000)
   description?: string;
 
-  // Omitted -> the DB default (TODO) applies.
-  @IsOptional()
+  // Omitted -> the DB default (TODO) applies. null -> 400 (NOT NULL column):
+  // @IsOptional() would let it through to Prisma and the client would get a 500.
+  @IfPresent()
   @IsEnum(TaskStatus)
   status?: TaskStatus;
 }

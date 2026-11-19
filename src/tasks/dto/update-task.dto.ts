@@ -4,15 +4,10 @@ import {
   IsOptional,
   IsString,
   MaxLength,
-  ValidateIf,
 } from 'class-validator';
 import { TaskStatus } from '../../generated/prisma/client';
+import { IfPresent } from './if-present.decorator';
 import { Trim } from './trim.decorator';
-
-// Skip validation only when the field is absent. Unlike @IsOptional(), null is still
-// validated (and rejected), because title and status are NOT NULL columns.
-const IfPresent = () =>
-  ValidateIf((_object, value: unknown) => value !== undefined);
 
 /**
  * Body of PATCH /tasks/:id: every field is optional.
