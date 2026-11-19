@@ -20,12 +20,13 @@ export class CreateTaskDto {
   title!: string;
 
   // Optional, but if sent it must have content: "" and "   " are rejected too.
+  // null is allowed on purpose (nullable column): on PATCH it clears the description.
   @IsOptional()
   @Trim()
   @IsString()
   @IsNotEmpty()
   @MaxLength(2000)
-  description?: string;
+  description?: string | null;
 
   // Omitted -> the DB default (TODO) applies. null -> 400 (NOT NULL column):
   // @IsOptional() would let it through to Prisma and the client would get a 500.

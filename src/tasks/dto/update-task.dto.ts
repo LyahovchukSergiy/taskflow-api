@@ -1,36 +1,13 @@
-import {
-  IsEnum,
-  IsNotEmpty,
-  IsOptional,
-  IsString,
-  MaxLength,
-} from 'class-validator';
-import { TaskStatus } from '../../generated/prisma/client';
-import { IfPresent } from './if-present.decorator';
-import { Trim } from './trim.decorator';
+// From @nestjs/swagger, not @nestjs/mapped-types: it also copies the Swagger metadata.
+import { PartialType } from '@nestjs/swagger';
+import { CreateTaskDto } from './create-task.dto';
 
 /**
- * Body of PATCH /tasks/:id: every field is optional.
- * Written by hand until @nestjs/swagger arrives at stage 7 (then: PartialType).
+ * Body of PATCH /tasks/:id: every CreateTaskDto field becomes optional.
+ * skipNullProperties: false keeps null validated, so {"title": null} is a 400
+ * (a plain PartialType adds @IsOptional(), which lets null through to Prisma: 500).
+ * description may still be null (its own @IsOptional()): that clears it.
  */
-export class UpdateTaskDto {
-  @IfPresent()
-  @Trim()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(200)
-  title?: string;
-
-  // null is allowed here on purpose: it clears the description.
-  // "" and "   " are not: an empty description is spelled null.
-  @IsOptional()
-  @Trim()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(2000)
-  description?: string | null;
-
-  @IfPresent()
-  @IsEnum(TaskStatus)
-  status?: TaskStatus;
-}
+export class UpdateTaskDto extends PartialType(CreateTaskDto, {
+  skipNullProperties: false,
+}) {}
