@@ -4,9 +4,10 @@
 Мета Цілі 1: CRUD-сервіс однієї сутності `Task` з реєстрацією, login і JWT-авторизацією
 на TypeScript / NestJS / PostgreSQL, запуск через Docker Compose.
 
-> Статус на 16.11.2026: **закрито 6 етапів з 8** (каркас і `GET /health`; конфігурація й request flow;
+> Статус на 19.11.2026: **закрито 6 етапів з 8** (каркас і `GET /health`; конфігурація й request flow;
 > PostgreSQL + Prisma; авторизація: register, login, JWT, guard; CRUD задач з перевіркою власника;
-> уніфіковане логування з request ID). Етапи 7–8 прострочені: дедлайн Цілі 1 (31.10.2026) минув.
+> уніфіковане логування з request ID). Етап 7 у роботі: Swagger-половину зроблено 19.11, далі тестова
+> база й e2e. Етапи 7–8 прострочені: дедлайн Цілі 1 (31.10.2026) минув.
 
 ---
 
@@ -20,6 +21,7 @@
 | База даних | PostgreSQL 18 (`postgres:18-alpine`) у Docker Compose |
 | ORM | Prisma 7.10.1 (`prisma`, `@prisma/client`, `@prisma/adapter-pg`; версії зафіксовані точно) |
 | Авторизація | `@nestjs/jwt` 12.0.5 (JWT, HS256) + `argon2` 0.45.2 (хеш паролів, argon2id); версії зафіксовані точно |
+| Документація API | `@nestjs/swagger` 12.1.2 (точна версія, лінійка під Nest 12) + CLI-плагін; Swagger UI на `/docs`, OpenAPI JSON на `/docs-json` |
 | Тести | Jest (unit) + Supertest (e2e) |
 | Контейнеризація | Docker Compose — поки лише сервіс `db`; Dockerfile для API — до 31.10.2026 |
 
@@ -223,12 +225,13 @@ Prisma `P2025` → фільтр → 404 (`Resource not found`). `ownerId` бер
 ```
 compose.yaml             # сервіс db: PostgreSQL 18
 prisma7.config.ts        # конфіг Prisma CLI: .env, схема, міграції, команда seed
+nest-cli.json            # Nest CLI: плагін @nestjs/swagger дописує OpenAPI-метадані в *.dto.ts під час збірки
 prisma/
 ├── schema.prisma        # моделі User і Task, enum TaskStatus — джерело правди
 ├── migrations/          # SQL-міграції (у git, рев'юються як код)
 └── seed.ts              # ідемпотентні демо-дані: 2 користувачі × 3 задачі
 src/
-├── main.ts              # точка входу, bootstrap, ConsoleLogger (формат за NODE_ENV, рівні за LOG_LEVEL), shutdown hooks
+├── main.ts              # точка входу, bootstrap, ConsoleLogger (формат за NODE_ENV, рівні за LOG_LEVEL), Swagger (/docs), shutdown hooks
 ├── app.module.ts        # кореневий модуль: ConfigModule, HealthModule, AuthModule, TasksModule, APP_PIPE, APP_FILTER, middleware
 ├── common/
 │   ├── filters/
@@ -243,7 +246,7 @@ src/
 │   ├── tasks.controller.ts     # GET/POST /tasks, GET/PATCH/DELETE /tasks/:id
 │   ├── tasks.service.ts        # ownership: ownerId у where кожного запиту
 │   ├── tasks.service.spec.ts
-│   └── dto/                    # CreateTaskDto, UpdateTaskDto, @Trim()
+│   └── dto/                    # CreateTaskDto, UpdateTaskDto = PartialType(CreateTaskDto), @Trim(), @IfPresent()
 ├── auth/
 │   ├── auth.module.ts          # JwtModule.registerAsync, APP_GUARD
 │   ├── auth.controller.ts      # POST /auth/register, POST /auth/login, GET /auth/me
@@ -404,6 +407,20 @@ Compose бере з `.env` (`POSTGRES_*`); якщо змінної немає, �
 
 ## Приклади запитів
 
+### Swagger UI: `/docs`
+
+Усі запити нижче можна виконати і без curl: http://localhost:3000/docs (потрібен запущений
+`npm run start:dev`). Сирий OpenAPI-документ — http://localhost:3000/docs-json; саме з нього генерують
+клієнти (наприклад, Dart через `openapi-generator`).
+
+Сценарій в UI: `POST /auth/register` → Try it out → Execute (тіло вже заповнене прикладом) →
+`POST /auth/login` з тими самими даними → скопіювати `accessToken` без лапок → кнопка **Authorize**
+угорі → вставити токен **без** слова `Bearer` (UI додає його сам) → маршрути з 🔒 працюють.
+Authorize → Logout знімає токен: `GET /tasks` знову дає 401.
+
+Запити з UI до API проходять через guard, pipe і логування, як будь-які інші. Сама сторінка `/docs` — ні
+(див. «Відомі обмеження»).
+
 ### GET /health
 
 ```http
@@ -479,9 +496,9 @@ node -e 'console.log(JSON.parse(Buffer.from(process.argv[1].split(".")[1], "base
 
 | Поле | Правила |
 |---|---|
-| `title` | рядок, обрізається `trim`, не порожній, ≤ 200 символів; обов'язковий у POST; `null` у PATCH → 400 |
-| `description` | рядок, обрізається `trim`, не порожній, ≤ 2000 символів; необов'язковий; у PATCH `null` очищає опис (`""` → 400) |
-| `status` | `TODO` \| `IN_PROGRESS` \| `DONE`; у POST за замовчуванням `TODO`; `null` у PATCH → 400 |
+| `title` | рядок, обрізається `trim`, не порожній, ≤ 200 символів; обов'язковий у POST; `null` → 400 |
+| `description` | рядок, обрізається `trim`, не порожній, ≤ 2000 символів; необов'язковий; `null` дозволено (у PATCH очищає опис; `""` → 400) |
+| `status` | `TODO` \| `IN_PROGRESS` \| `DONE`; необов'язковий, у POST за замовчуванням `TODO`; `null` → 400 і в POST, і в PATCH |
 | `ownerId` | **не приймається**: власник береться з токена, поле в тілі → 400 |
 
 ```bash
@@ -628,8 +645,13 @@ curl -s localhost:3000/tasks/abc -H "$AUTH"
 | `ownerId` лише з токена: `@CurrentUser()` → `{ ...dto, ownerId }` | Тіло й URL контролює клієнт, підписаний токен — ні. Два рубежі: `forbidNonWhitelisted` (поле в тілі → 400) і порядок спреду (значення з токена перекриває) |
 | `PrismaExceptionFilter` як `APP_FILTER`, на базі `BaseExceptionFilter` | Помилки Prisma перекладаються на HTTP в одному місці, без `try/catch` у сервісах: `P2025` → 404, `P2002` → 409. Інші коди лишаються 500 зі стеком — це баги, які треба бачити. `useClass`, а не `new`: Nest впорскує HTTP-адаптер, без якого `BaseExceptionFilter` не запише відповідь. `APP_FILTER`, а не `main.ts` — з тієї ж причини, що й `APP_PIPE` |
 | `ParseIntPipe` на `:id` | `"abc"` → 400. Без нього `transform` дав би `NaN`, і запит упав би 500 у Prisma |
-| `UpdateTaskDto` написано руками, а не `PartialType` | `PartialType` живе в `@nestjs/mapped-types` або `@nestjs/swagger`; тягнути пакет заради одного класу не варто. На етапі Swagger — `PartialType` з `@nestjs/swagger` |
-| `@ValidateIf(v => v !== undefined)` для `title` і `status` у PATCH | `@IsOptional()` пропускає і `null`, а колонки `NOT NULL`: `{"title":null}` дав би 500 з Prisma замість 400 |
+| `@nestjs/swagger` 12.1.2, точна версія (19.11.2026) | Лінійка пакета = мажор Nest: для Nest 12 це `latest` (12.x); тег `legacy` (11.4.8) має peer `@nestjs/core ^11` і дає `ERESOLVE`. Точна версія, бо з виходом Nest 13 `latest` знову вкаже на несумісну лінійку. У `dependencies`, не dev: документ будується на старті застосунку, зокрема в Docker |
+| CLI-плагін `@nestjs/swagger` у `nest-cli.json` (`classValidatorShim`, `introspectComments`), а не ручні `@ApiProperty()` | TS-типи стираються при компіляції; плагін під час `nest build` дописує в `*.dto.ts` метадані з типів, `?`, JSDoc і декораторів class-validator. DTO лишається єдиним джерелом правди: `@MaxLength(200)` сам стає `maxLength: 200`. Працює лише через Nest CLI; ts-jest його не запускає, але тести схему й не перевіряють |
+| Swagger у `main.ts`, а не в `AppModule` | Критерій той самий, що для `APP_PIPE`: чи потрібна річ e2e. Тести будують застосунок з `AppModule` без `main.ts`, і документація їм не потрібна; pipe, guard, filter і middleware потрібні, тому вони в модулях |
+| `@ApiTags` / `@ApiBearerAuth` лише описують | Доступ вирішує глобальний `AuthGuard`: без `@ApiBearerAuth()` маршрут не стає публічним, лише UI перестає надсилати токен (401 у «Try it out»). Замок стоїть рівно там, де немає `@Public()` |
+| JSDoc `/** */` над полями DTO і методами контролерів — для користувача API; нотатки для розробника — `//` **під** JSDoc | `introspectComments` робить JSDoc описом поля (і `@example` прикладом) або summary ендпоінта. Дві пастки плагіна: `//` над `/** */` ховає опис (парсер TSDoc очікує, що текст вузла починається з `/**`), а `@example` з пробілами без лапок мовчки відкидається |
+| `UpdateTaskDto = PartialType(CreateTaskDto, { skipNullProperties: false })` з `@nestjs/swagger` (19.11.2026; до етапу Swagger — руками) | Поля задачі описані один раз; `PartialType` копіює валідатори і Swagger-метадані (з `@nestjs/mapped-types` метадані не переносяться). Простий `PartialType` вішає `@IsOptional()`, який пропускає `null`: `{"title":null}` давав би 500. `skipNullProperties: false` лишає `null` під валідацією |
+| `@IfPresent()` (`ValidateIf(v => v !== undefined)`) для `status` у `CreateTaskDto`; `description` — `@IsOptional()` і тип `string \| null` | `@IsOptional()` пропускає і `null`, а `status` — `NOT NULL`: `POST` з `"status":null` давав 500 (`PrismaClientValidationError` фільтр не мапить) — баг етапу 5, знайдений на етапі Swagger і виправлений 19.11. Для `description` `null` законний (колонка nullable, у PATCH це «очистити опис»), і чесний тип дає `nullable: true` у схемі |
 | `@Trim()` + `@IsNotEmpty()` для `title` і `description`; «опису немає» — лише `null` | `"   "` не стає задачею без назви. Одне значення для порожнього опису замість двох (`""` і `null`) |
 | Логер — вбудований `ConsoleLogger` + власний `RequestLoggingMiddleware`, не Pino (16.11.2026) | 0 нових залежностей і ~50 рядків, які видно цілком. Nest 12 сам дає JSON, `flattenParams` і `redact`. Pino за замовчуванням логує заголовки (разом з `Authorization`) і URL з query — його довелося б налаштовувати. Ціна рішення — request ID лише в HTTP-рядку (див. «Відомі обмеження») |
 | Allowlist полів у middleware, `redact` лише другим рубежем | `redact` — це denylist: нове чутливе поле, про яке забули, витече. Allowlist безпечний за побудовою: middleware не читає body, headers (крім `X-Request-Id`) і query |
@@ -811,6 +833,29 @@ guard глобальний і закриває все, що не позначе�
 **`Validation failed for env: … property LOG_LEVEL has failed the following constraints: isIn`** —
 значення не з шести дозволених або не малими літерами (`WARN` не пройде, потрібно `warn`).
 
+### Swagger
+
+**`ERESOLVE unable to resolve dependency tree` з `peer @nestjs/core@"^11.0.1"` при встановленні `@nestjs/swagger`** —
+поставлено лінійку під Nest 11 (`11.4.8`, тег `legacy`). Не додавай `--force` чи `--legacy-peer-deps`:
+несумісність вистрілить у рантаймі. Потрібна лінійка під наш мажор: `npm install --save-exact @nestjs/swagger@12.1.2`.
+
+**`npm warn install-scripts @scarf/scarf@…`** — залежність `swagger-ui-dist`; її postinstall-скрипт надсилає
+статистику встановлень, і npm не запускає його без дозволу. `approve` не потрібен: Swagger UI працює і без нього.
+
+**Схеми DTO в `/docs` порожні (`{}`), «Try it out» не підказує полів** — CLI-плагін не підхопився:
+`plugins` має лежати всередині `compilerOptions` у `nest-cli.json`, а `start:dev` треба перезапустити
+(watch-режим не перечитує `nest-cli.json`). Перевірка: `grep -c _OPENAPI_METADATA_FACTORY dist/tasks/dto/create-task.dto.js` → `1`.
+
+**Біля ендпоінта зник підпис, у поля зник опис чи приклад** — над `/** */` стоїть `//`-коментар: парсер плагіна
+очікує, що текст починається з `/**`. Нотатки для розробника — під JSDoc. Приклад з пробілами без лапок
+(`@example Buy milk`) плагін відкидає: потрібно `@example "Buy milk"`.
+
+**401 у «Try it out» після Authorize** — токен вставлено разом зі словом `Bearer` або з лапками (заголовок стає
+`Bearer Bearer eyJ…`), або на контролері немає `@ApiBearerAuth()`, і UI просто не надсилає заголовок. Розгорни «Curl»
+під відповіддю: там точний запит.
+
+**404 на `/docs`** — застосунок перезапустився зі старим кодом або `SwaggerModule.setup` стоїть після `listen`.
+
 ## Відомі обмеження
 
 - `id` у шляху більший за 2 147 483 647 (межа `integer`) → 500 (Prisma `P2020`, PostgreSQL `22003`).
@@ -839,7 +884,13 @@ guard глобальний і закриває все, що не позначе�
   всередині `NestFactory.create`, ще до `useLogger`, і буфер скидає стандартний логер Nest. Застосунок
   однаково не стартує, а рядок видно в логах платформи — лише без фільтрів за полями.
 - Запит, який клієнт обірвав до кінця відповіді, не потрапляє в лог (немає події `finish`).
-- Немає Swagger — етап до 25.10.2026.
+- `/docs`, `/docs-json` і статика Swagger UI не проходять через middleware логування і guard: немає рядка
+  `[HTTP]` і заголовка `X-Request-Id`. `SwaggerModule.setup` реєструє маршрути напряму в Express ще до
+  `app.init()`, а middleware Nest додає під час init, тож Express відповідає раніше. Запити з UI до API
+  логуються як звичайні.
+- У `/docs` немає схем відповідей: контролери повертають Prisma-типи (`Task` — `type`, не клас), і плагін
+  їх не бачить. Потрібні окремі response-класи (`TaskResponseDto` + `@ApiOkResponse`) — поза DoD.
+- `@IsNotEmpty()` не дає `minLength: 1` у схемі: плагін це правило не переносить; валідація працює.
 
 ## Журнал етапів (Ціль 1)
 
@@ -881,5 +932,13 @@ guard глобальний і закриває все, що не позначе�
   - [x] ручні перевірки: свій і невалідний ID, 200 / 400 / 401 / 404 / невідомий маршрут, пошук за ID у JSON
   - [x] навмисні збої: база впала → 500 + стектрейс, `LOG_LEVEL=banana`; пароль, JWT, `Authorization` у лозі — 0
   - [x] тест після практики — 7 / 10 (17.11)
-- [ ] **25.10** Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e — 🔴 прострочено
+- [ ] **25.10** Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e — 🔴 прострочено; Swagger-половину зроблено 19.11
+  - [x] `@nestjs/swagger` 12.1.2 (точна версія, лінійка під Nest 12), Swagger UI `/docs`, OpenAPI JSON `/docs-json`, кнопка Authorize
+  - [x] CLI-плагін у `nest-cli.json`: схеми DTO з типів і class-validator; описи й приклади з JSDoc
+  - [x] `@ApiTags` (auth / health / tasks), `@ApiBearerAuth` на `/tasks` і `/auth/me`
+  - [x] `UpdateTaskDto = PartialType(CreateTaskDto, { skipNullProperties: false })`, `@IfPresent()` в окремому файлі
+  - [x] знайдено й виправлено баг етапу 5: `POST /tasks` з `"status":null` давав 500, тепер 400
+  - [x] ручна перевірка в UI: register → login → Authorize → CRUD → `null` у PATCH / POST → Logout → 401
+  - [ ] окрема тестова база `taskflow_test`, e2e auth / tasks (≥ 3), навмисні збої
+  - [ ] тест після практики (частина 1, Swagger — окремо; частина 2, тести — після PR)
 - [ ] **31.10** Dockerfile і Docker Compose, clean start за README, демо — 🔴 прострочено
