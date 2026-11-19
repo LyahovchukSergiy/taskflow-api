@@ -10,6 +10,7 @@ import {
   Patch,
   Post,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/auth.types';
 import type { Task } from '../generated/prisma/client';
@@ -19,6 +20,9 @@ import { UpdateTaskDto } from './dto/update-task.dto';
 import { TasksService } from './tasks.service';
 
 /** CRUD for the caller's own tasks. Protected by the global AuthGuard (no @Public). */
+@ApiTags('tasks')
+// Docs only: tells Swagger UI to send the token. Access is decided by AuthGuard.
+@ApiBearerAuth()
 @Controller('tasks')
 export class TasksController {
   constructor(private readonly tasksService: TasksService) {}

@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Post,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import type { AuthUser, PublicUser } from './auth.types';
 import { CurrentUser } from './current-user.decorator';
@@ -17,6 +18,7 @@ import { RegisterDto } from './dto/register.dto';
 import { Public } from './public.decorator';
 
 /** HTTP layer for auth: path, method, status code. Rules live in AuthService. */
+@ApiTags('auth')
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
@@ -37,6 +39,7 @@ export class AuthController {
   }
 
   /** Protected: shows whom the token belongs to. No database query. */
+  @ApiBearerAuth()
   @Get('me')
   me(@CurrentUser() user: AuthUser): AuthUser {
     return user;
