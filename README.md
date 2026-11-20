@@ -4,10 +4,10 @@
 Мета Цілі 1: CRUD-сервіс однієї сутності `Task` з реєстрацією, login і JWT-авторизацією
 на TypeScript / NestJS / PostgreSQL, запуск через Docker Compose.
 
-> Статус на 19.11.2026: **закрито 6 етапів з 8** (каркас і `GET /health`; конфігурація й request flow;
+> Статус на 20.11.2026: **закрито 7 етапів з 8** (каркас і `GET /health`; конфігурація й request flow;
 > PostgreSQL + Prisma; авторизація: register, login, JWT, guard; CRUD задач з перевіркою власника;
-> уніфіковане логування з request ID). Етап 7 у роботі: Swagger-половину зроблено 19.11, далі тестова
-> база й e2e. Етапи 7–8 прострочені: дедлайн Цілі 1 (31.10.2026) минув.
+> уніфіковане логування з request ID; Swagger і тести: 45 unit + 17 e2e на окремій базі). Лишився
+> етап 8 (Docker), прострочений: дедлайн Цілі 1 (31.10.2026) минув.
 
 ---
 
@@ -273,7 +273,18 @@ src/
     ├── prisma.module.ts       # provider + export, без @Global()
     └── prisma.service.ts      # PrismaClient у DI: адаптер, SELECT 1 на старті, disconnect
 test/
-└── app.e2e-spec.ts      # e2e-перевірка GET /health (потребує запущеної бази)
+├── jest-e2e.json        # конфіг e2e: globalSetup, setupFiles
+├── global-setup.ts      # один раз перед усіма e2e: запобіжник + prisma migrate deploy у taskflow_test
+├── setup-env.ts         # перед кожним файлом: DATABASE_URL ← TEST_DATABASE_URL
+├── utils/
+│   ├── test-db-url.ts   # запобіжник: змінна є, назва бази закінчується на _test
+│   ├── db.ts            # resetDb(): TRUNCATE усіх таблиць
+│   ├── app.ts           # createTestApp(): AppModule без main.ts
+│   └── auth.ts          # registerAndLogin(): реєстрація через API → заголовок Authorization
+├── app.e2e-spec.ts      # GET /health
+├── auth.e2e-spec.ts     # register, login, /auth/me, 409, однаковий 401, регістр email
+├── tasks.e2e-spec.ts    # CRUD, лише власні задачі, чуже → 404, 400 на невалідне тіло й null
+└── logging.e2e-spec.ts  # X-Request-Id у відповіді, пароль не потрапляє в лог
 ```
 
 ## Запуск локально
@@ -401,10 +412,46 @@ Compose бере з `.env` (`POSTGRES_*`); якщо змінної немає, �
 | `npm run lint` | ESLint з автовиправленням |
 | `npm run format` | Prettier |
 | `npm test` | Unit-тести. Як і всі jest-скрипти, запускає Jest з `--experimental-vm-modules` (див. «Прийняті технічні рішення»); рядок `ExperimentalWarning` у виводі очікуваний |
-| `npm run test:e2e` | End-to-end тести. Піднімають увесь `AppModule` разом із підключенням до бази, тому спершу `docker compose up -d --wait db` |
+| `npm run test:e2e` | End-to-end тести на окремій базі `taskflow_test` (див. «Тести»): спершу `migrate deploy` у неї, потім файли по черзі (`--runInBand`). Потрібні запущена `db` і `TEST_DATABASE_URL` у `.env` |
 | `npm run test:cov` | Покриття тестами |
 | `npm run check` | `lint` + `build` + `test` — перевірка перед комітом |
 | `postinstall` | Запускається сам після `npm install` / `npm ci`: `prisma generate` |
+
+## Тести
+
+| | Unit (`npm test`) | e2e (`npm run test:e2e`) |
+|---|---|---|
+| Що піднімає | один клас, залежності — моки | увесь `AppModule`: guard, pipe, filter, middleware, Prisma |
+| База | не потрібна | `taskflow_test` у тому ж контейнері, що й dev-база |
+| Як іде | файли паралельно | файли по черзі (`--runInBand`) |
+| Скільки | 45 | 17 |
+| Що ловить лише цей рівень | гілки логіки, які важко відтворити через HTTP | `@Public()`, `ValidationPipe`, `P2002` → 409, ownership на справжньому SQL, `null` → 400, пароль у лозі |
+
+Підготовка — один раз: у `.env` додай `TEST_DATABASE_URL` (твій `DATABASE_URL`, лише назва бази
+в кінці `taskflow_test`, див. `.env.example`). Саму базу створювати не обов'язково: `prisma migrate deploy`
+у `globalSetup` створює її, якщо її немає. Тож і після `docker compose down -v` досить:
+
+```bash
+docker compose up -d --wait db
+npm run test:e2e
+```
+
+Як e2e не чіпають dev-дані:
+
+1. `test/global-setup.ts` — один раз перед усіма файлами: запобіжник (змінна є, назва бази закінчується
+   на `_test`) і `prisma migrate deploy` у тестову базу. Схема тестів завжди та сама, що в закомічених міграціях.
+2. `test/setup-env.ts` — перед кожним файлом підміняє `DATABASE_URL` на `TEST_DATABASE_URL`. Змінна
+   середовища перемагає `.env` у `ConfigModule`, тож код застосунку про тести не знає.
+3. `resetDb()` у `beforeEach` — `TRUNCATE … RESTART IDENTITY CASCADE`: кожен тест стартує з порожньої бази,
+   а після впалого тесту дані лишаються для розбору: `docker compose exec db psql -U taskflow -d taskflow_test`.
+4. `--runInBand` — файли по черзі: усі ділять одну базу, і паралельний `TRUNCATE` стирав би дані посеред
+   чужого тесту.
+
+Користувачів тести реєструють через API (`registerAndLogin`), а не вставкою в базу, тож кожен сценарій
+мимохідь перевіряє й реєстрацію.
+
+Фільтри: `npm run test:e2e -- auth` — лише файли, у шляху яких є `auth`; `npm run test:e2e -- -t "404"` —
+лише тести з «404» у назві.
 
 ## Приклади запитів
 
@@ -662,6 +709,10 @@ curl -s localhost:3000/tasks/abc -H "$AUTH"
 | Формат за `NODE_ENV` (production → JSON), без окремої `LOG_FORMAT` | У Docker і на Render буде `NODE_ENV=production`; зайва змінна — ще одне місце, де можна помилитися |
 | `bufferLogs: true` + `useLogger()` після `NestFactory.create` | `LOG_LEVEL` читається з провалідованого `ConfigService`, який з'являється лише після створення застосунку. Буфер не дає першим рядкам старту вийти в іншому форматі |
 | `LOG_LEVEL_ORDER` — власна константа з `as const satisfies readonly LogLevel[]` | Nest тримає такий список внутрішньо, але не експортує й упорядковує навпаки. Одна константа для валідації env, `logLevelsFrom()` і тестів |
+| e2e на окремій базі `taskflow_test` у тому ж контейнері (20.11.2026) | e2e чистять усі таблиці перед кожним тестом, на dev-базі це стирало б seed. Той самий PostgreSQL 18 і ті самі міграції, що в dev, без ще одного сервісу в Compose |
+| `TEST_DATABASE_URL` з обов'язковим суфіксом `_test`; `setup-env.ts` підміняє нею `DATABASE_URL` | Помилка конфігурації дає червоний прогін ще в `globalSetup`, а не стерту dev-базу. Застосунок знає лише `DATABASE_URL`, тож його код про тести не знає; у `EnvironmentVariables` змінну не оголошено |
+| `globalSetup` з `prisma migrate deploy`, не `migrate dev` і не `db push` | `deploy` лише застосовує закомічені SQL-файли: без запитань, без shadow-бази, без нових міграцій. `db push` оминає файли міграцій, і тести перевіряли б не ту схему, що поїде на прод |
+| `TRUNCATE` у `beforeEach` (не `afterEach`), `--runInBand`, користувачі через API | Тест не залежить від того, як закінчився попередній, навіть упавший, а дані впалого тесту лишаються для розбору. Спільна база вимагає файлів по черзі. Реєстрація через API перевіряє її мимохідь |
 
 ## Troubleshooting
 
@@ -736,8 +787,7 @@ volume змонтовано за старим шляхом `/var/lib/postgresql/
 **`ERESOLVE` з `typescript@7…`** — TypeScript встановлено без версії. Потрібен
 `npm install -D typescript@~6.0`.
 
-**e2e падає з `ECONNREFUSED`** — e2e піднімає `AppModule` разом із базою: спершу
-`docker compose up -d --wait db`.
+**e2e падають ще до першого тесту** — див. розділ «Тести» нижче.
 
 ### Авторизація
 
@@ -857,6 +907,30 @@ guard глобальний і закриває все, що не позначе�
 
 **404 на `/docs`** — застосунок перезапустився зі старим кодом або `SwaggerModule.setup` стоїть після `listen`.
 
+### Тести
+
+Помилки e2e-каркаса виходять одним рядком `Got error running globalSetup - …/test/global-setup.ts, reason: …`:
+`globalSetup` — **де** впало, текст після `reason:` — **чому**. Жоден тест у цьому разі не запускається.
+
+**`reason: TEST_DATABASE_URL is not set`** — змінної немає в `.env`. Додай її за зразком розділу «Тести»
+в `.env.example`. Порожнє значення в командному рядку (`TEST_DATABASE_URL= npm run test:e2e`) дає те саме:
+`dotenv` не перезаписує змінну, яка вже існує, навіть порожню.
+
+**`reason: Refusing to run e2e tests against database "taskflow": its name must end with _test`** — у
+`TEST_DATABASE_URL` вказано dev-базу. Спрацював запобіжник: базу не чіпали. Зміни назву бази в кінці URL.
+
+**`P1001: Can't reach database server`**, а нижче **`reason: Command failed: npx prisma migrate deploy`** —
+база не запущена: `docker compose up -d --wait db`. До `PrismaService` справа не доходить.
+
+**`P2021: The table … does not exist`** у тестах — міграції не застосовано до тестової бази: перевір, що
+`globalSetup` є в `test/jest-e2e.json`, і читай вивід `migrate deploy` угорі прогону.
+
+**Тест падає лише разом з іншими файлами, а окремо (`npm run test:e2e -- tasks`) зелений** — файли йдуть
+паралельно й чистять спільну базу один одному: перевір `--runInBand` у скрипті `test:e2e`.
+
+**`expected 404 "Not Found", got 200 "OK"` у `returns 404 for another user's task…`** — це не помилка тесту,
+а дірка в ownership: в одному з `where` у `TasksService` немає `ownerId`. Номер рядка в стеку показує метод.
+
 ## Відомі обмеження
 
 - `id` у шляху більший за 2 147 483 647 (межа `integer`) → 500 (Prisma `P2020`, PostgreSQL `22003`).
@@ -867,7 +941,8 @@ guard глобальний і закриває все, що не позначе�
 - `message` у 400 буває двох форм: рядок від `ParseIntPipe` і масив від `ValidationPipe`.
 - `GET /health` не перевіряє базу: її стан перевіряється лише на старті. Якщо база впаде
   під час роботи, `/health` і далі віддає 200, а login — 500. Важливо для healthcheck при деплої.
-- e2e потребують запущеної бази; окремої тестової бази поки немає (e2e і seed ділять одну).
+- e2e потребують запущеної бази. Файли йдуть по черзі (`--runInBand`), бо ділять одну тестову базу;
+  зараз це ~3 с, але час росте лінійно з кількістю файлів.
 - Немає logout і refresh token (поза scope): виданий токен діє до `exp`, навіть якщо
   користувача видалено. Відкликати токени можна лише зміною `JWT_SECRET` — для всіх одразу.
 - Для неіснуючого email login відповідає швидше (argon2 `verify` не викликається), тож за часом
@@ -933,14 +1008,16 @@ guard глобальний і закриває все, що не позначе�
   - [x] ручні перевірки: свій і невалідний ID, 200 / 400 / 401 / 404 / невідомий маршрут, пошук за ID у JSON
   - [x] навмисні збої: база впала → 500 + стектрейс, `LOG_LEVEL=banana`; пароль, JWT, `Authorization` у лозі — 0
   - [x] тест після практики — 7 / 10 (17.11)
-- [ ] **25.10** Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e — 🔴 прострочено; Swagger-половину зроблено 19.11
+- [x] **25.10** Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e — ✅ 20.11 (із запізненням)
   - [x] `@nestjs/swagger` 12.1.2 (точна версія, лінійка під Nest 12), Swagger UI `/docs`, OpenAPI JSON `/docs-json`, кнопка Authorize
   - [x] CLI-плагін у `nest-cli.json`: схеми DTO з типів і class-validator; описи й приклади з JSDoc
   - [x] `@ApiTags` (auth / health / tasks), `@ApiBearerAuth` на `/tasks` і `/auth/me`
   - [x] `UpdateTaskDto = PartialType(CreateTaskDto, { skipNullProperties: false })`, `@IfPresent()` в окремому файлі
   - [x] знайдено й виправлено баг етапу 5: `POST /tasks` з `"status":null` давав 500, тепер 400
   - [x] ручна перевірка в UI: register → login → Authorize → CRUD → `null` у PATCH / POST → Logout → 401
-  - [ ] окрема тестова база `taskflow_test`, e2e auth / tasks (≥ 3), навмисні збої
+  - [x] окрема тестова база `taskflow_test`, `TEST_DATABASE_URL` із запобіжником `_test`, `migrate deploy` у `globalSetup`
+  - [x] e2e: auth (6), tasks (8), logging (2), health (1) — разом 17; unit — 45
+  - [x] навмисні збої: немає змінної, не та база, база впала, прибраний `ownerId` у `findOne` (ловлять і e2e, і unit)
   - [x] тест після практики, частина 1 (Swagger) — 9 / 10 (20.11)
   - [ ] тест після практики, частина 2 (тести) — після PR
 - [ ] **31.10** Dockerfile і Docker Compose, clean start за README, демо — 🔴 прострочено

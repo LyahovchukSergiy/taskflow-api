@@ -77,11 +77,11 @@ Kubernetes у продакшені, AI-інтеграції.
 | 30.09.2026 | `register` / `login`, хешування паролів, JWT, auth guard | ✅ виконано 14.11 (із запізненням) |
 | 15.10.2026 | CRUD `Task`, DTO-валідація, єдина обробка помилок, перевірка ownership | ✅ виконано 15.11 (із запізненням) |
 | 20.10.2026 | Уніфіковане логування: рівні, request ID, method/path/status/duration | ✅ виконано 16.11 (із запізненням) |
-| 25.10.2026 | Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e | 🔴 прострочено; Swagger-половину зроблено 19.11, далі тестова база й e2e |
+| 25.10.2026 | Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e | ✅ виконано 20.11 (із запізненням) |
 | 31.10.2026 | Dockerfile і Docker Compose, clean start за README, демо | 🔴 прострочено |
 
 Легенда: ✅ виконано · 🟡 частково · ⬜ не розпочато · 🔴 прострочено (дедлайн минув, етап не закрито).
-Статуси актуальні на **19.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
+Статуси актуальні на **20.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
 локально в `docs/pdp/progress.md`.
 
 **Definition of Done для Цілі 1:**
@@ -151,7 +151,7 @@ npm run start:dev          # запуск у watch-режимі
 npm run lint               # ESLint + Prettier
 npm run build              # компіляція в dist/
 npm test                   # unit-тести
-npm run test:e2e           # end-to-end тести
+npm run test:e2e           # end-to-end тести (база taskflow_test, TEST_DATABASE_URL у .env)
 ```
 
 ---
@@ -183,6 +183,7 @@ npm run test:e2e           # end-to-end тести
 | CLI-плагін `@nestjs/swagger` (`classValidatorShim`, `introspectComments`), не ручні `@ApiProperty()`; Swagger у `main.ts`, не в `AppModule` | DTO — єдине джерело правди для валідації й документації. Swagger в `main.ts` за тим самим критерієм, що `APP_PIPE` в модулі: e2e будують `AppModule` без `main.ts`, і документація їм не потрібна |
 | JSDoc над полями DTO і методами контролерів — для користувача API; `//` для розробника — лише **під** JSDoc | `introspectComments` робить JSDoc описом і summary. `//` над `/** */` ховає його (парсер TSDoc), `@example` з пробілами без лапок відкидається |
 | Логер — вбудований `ConsoleLogger` + власний `RequestLoggingMiddleware` (не Pino), рішення 16.11.2026 | 0 нових залежностей, ~50 рядків коду, які автор пояснює сам; Nest 12 дає JSON, `flattenParams` і `redact` з коробки. Allowlist полів у middleware: секрети не логуються за побудовою. Відоме обмеження: request ID лише в HTTP-рядку; якщо знадобиться ID у всіх логах запиту — перехід на Pino (AsyncLocalStorage) |
+| e2e — на окремій базі `taskflow_test` у тому ж контейнері, рішення 20.11.2026: `TEST_DATABASE_URL` з обов'язковим суфіксом `_test`, `setup-env.ts` підміняє нею `DATABASE_URL`, `globalSetup` — `prisma migrate deploy`, `TRUNCATE` у `beforeEach`, `--runInBand` | e2e чистять усі таблиці: на dev-базі стирали б seed. Помилка конфігурації валить прогін ще в `globalSetup`, а не стирає дані. Код застосунку про тести не знає. `migrate deploy` (не `db push`) — та сама схема, що поїде на прод, і створює базу, якщо її немає. Спільна база вимагає файлів по черзі |
 
 ### Відкриті — потребують рішення автора або ментора
 
