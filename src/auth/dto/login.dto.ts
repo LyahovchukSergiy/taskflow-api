@@ -8,10 +8,15 @@ import { NormalizeEmail } from './normalize-email.decorator';
  * the password is correct, and its error must not hint at password rules.
  */
 export class LoginDto {
+  /**
+   * Email used at registration; letter case does not matter.
+   * @example carol@example.com
+   */
   @NormalizeEmail()
   @IsEmail()
   email!: string;
 
+  /** @example carol-password-1 */
   @IsString()
   @IsNotEmpty()
   @MaxLength(128)

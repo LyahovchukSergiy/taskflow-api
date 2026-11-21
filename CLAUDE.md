@@ -56,6 +56,7 @@ Kubernetes у продакшені, AI-інтеграції.
 | Фреймворк | **NestJS 12** | Оновлено 13.11.2026, перед етапом авторизації: модулі auth і tasks одразу пишуться на актуальній версії. Пакети Nest 12 — лише ESM, але застосунок лишається CommonJS і завантажує їх через `require(esm)` |
 | БД | **PostgreSQL 18** (`postgres:18-alpine`) у Docker Compose | Мажор фіксуємо тегом, як Node і Nest; volume — `/var/lib/postgresql` (зміна в образах 18+) |
 | ORM | **Prisma 7.10.1** (точні версії, без `^`) | Рішення прийнято, див. розділ 6. TypeORM не розглядаємо. `prisma@latest` — 8.0 RC, тому лише точна версія |
+| Документація API | **@nestjs/swagger 12.1.2** (точна версія) + CLI-плагін | Лінійка пакета = мажор Nest: `legacy` 11.4.8 має peer `@nestjs/core ^11` і дає ERESOLVE на Nest 12; `latest` «поїде» з виходом Nest 13 |
 | Тести | Jest + Supertest | Іде з коробки Nest. Усі jest-скрипти — з `--experimental-vm-modules`: без нього Jest не завантажує ESM-пакети Nest 12 |
 | Контейнери | Docker + Docker Compose | Обов'язковий результат етапу 31.10 |
 
@@ -76,11 +77,11 @@ Kubernetes у продакшені, AI-інтеграції.
 | 30.09.2026 | `register` / `login`, хешування паролів, JWT, auth guard | ✅ виконано 14.11 (із запізненням) |
 | 15.10.2026 | CRUD `Task`, DTO-валідація, єдина обробка помилок, перевірка ownership | ✅ виконано 15.11 (із запізненням) |
 | 20.10.2026 | Уніфіковане логування: рівні, request ID, method/path/status/duration | ✅ виконано 16.11 (із запізненням) |
-| 25.10.2026 | Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e | 🔴 прострочено |
+| 25.10.2026 | Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e | ✅ виконано 20.11 (із запізненням) |
 | 31.10.2026 | Dockerfile і Docker Compose, clean start за README, демо | 🔴 прострочено |
 
 Легенда: ✅ виконано · 🟡 частково · ⬜ не розпочато · 🔴 прострочено (дедлайн минув, етап не закрито).
-Статуси актуальні на **16.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
+Статуси актуальні на **20.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
 локально в `docs/pdp/progress.md`.
 
 **Definition of Done для Цілі 1:**
@@ -150,7 +151,7 @@ npm run start:dev          # запуск у watch-режимі
 npm run lint               # ESLint + Prettier
 npm run build              # компіляція в dist/
 npm test                   # unit-тести
-npm run test:e2e           # end-to-end тести
+npm run test:e2e           # end-to-end тести (база taskflow_test, TEST_DATABASE_URL у .env)
 ```
 
 ---
@@ -177,8 +178,12 @@ npm run test:e2e           # end-to-end тести
 | `JWT_EXPIRES_IN_SECONDS` — число | `expiresIn: StringValue \| number` у `jsonwebtoken`; рядок під `strict` не проходить без приведення типу |
 | Ownership — `ownerId` у `where` кожного запиту задач, чужа задача → 404 (не 403) | Один SQL без окремого `if`, який можна забути; 404 не розкриває існування чужої задачі. `ownerId` лише з токена (`@CurrentUser()`), у DTO його немає |
 | `PrismaExceptionFilter` як `APP_FILTER` (`useClass`) | `P2025` → 404, `P2002` → 409 в одному місці, без `try/catch` у сервісах; невідомі коди лишаються 500 зі стеком |
-| `UpdateTaskDto` руками до етапу Swagger | `PartialType` потребує `@nestjs/mapped-types` або `@nestjs/swagger`; на етапі 25.10 — з `@nestjs/swagger` |
+| `UpdateTaskDto = PartialType(CreateTaskDto, { skipNullProperties: false })` з `@nestjs/swagger`, рішення 19.11.2026 (до того — руками) | Один опис полів задачі; `PartialType` копіює валідатори і Swagger-метадані. Простий `PartialType` вішає `@IsOptional()`, який пропускає `null` → `PrismaClientValidationError` → 500; `skipNullProperties: false` лишає `null` під валідацією |
+| `@IfPresent()` (`ValidateIf(v => v !== undefined)`) для `NOT NULL`-полів (`status` у `CreateTaskDto`), `@IsOptional()` лише для nullable (`description`) | `@IsOptional()` пропускає і `null`. Баг етапу 5 (`POST /tasks` зі `"status":null` → 500) знайдено й виправлено на етапі Swagger |
+| CLI-плагін `@nestjs/swagger` (`classValidatorShim`, `introspectComments`), не ручні `@ApiProperty()`; Swagger у `main.ts`, не в `AppModule` | DTO — єдине джерело правди для валідації й документації. Swagger в `main.ts` за тим самим критерієм, що `APP_PIPE` в модулі: e2e будують `AppModule` без `main.ts`, і документація їм не потрібна |
+| JSDoc над полями DTO і методами контролерів — для користувача API; `//` для розробника — лише **під** JSDoc | `introspectComments` робить JSDoc описом і summary. `//` над `/** */` ховає його (парсер TSDoc), `@example` з пробілами без лапок відкидається |
 | Логер — вбудований `ConsoleLogger` + власний `RequestLoggingMiddleware` (не Pino), рішення 16.11.2026 | 0 нових залежностей, ~50 рядків коду, які автор пояснює сам; Nest 12 дає JSON, `flattenParams` і `redact` з коробки. Allowlist полів у middleware: секрети не логуються за побудовою. Відоме обмеження: request ID лише в HTTP-рядку; якщо знадобиться ID у всіх логах запиту — перехід на Pino (AsyncLocalStorage) |
+| e2e — на окремій базі `taskflow_test` у тому ж контейнері, рішення 20.11.2026: `TEST_DATABASE_URL` з обов'язковим суфіксом `_test`, `setup-env.ts` підміняє нею `DATABASE_URL`, `globalSetup` — `prisma migrate deploy`, `TRUNCATE` у `beforeEach`, `--runInBand` | e2e чистять усі таблиці: на dev-базі стирали б seed. Помилка конфігурації валить прогін ще в `globalSetup`, а не стирає дані. Код застосунку про тести не знає. `migrate deploy` (не `db push`) — та сама схема, що поїде на прод, і створює базу, якщо її немає. Спільна база вимагає файлів по черзі |
 
 ### Відкриті — потребують рішення автора або ментора
 
