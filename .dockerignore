@@ -1,0 +1,20 @@
+# Build context filter: what `docker build` never sees.
+# Dependencies and build output are recreated inside the image (Linux, musl).
+node_modules
+dist
+src/generated
+coverage
+*.tsbuildinfo
+
+# Secrets: injected at runtime by compose, never baked into a layer.
+.env
+.env.*
+!.env.example
+
+# Not needed to build or run the app.
+.git
+docs
+*.log
+.DS_Store
+.vscode
+.idea
