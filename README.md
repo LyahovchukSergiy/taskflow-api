@@ -4,10 +4,52 @@
 Мета Цілі 1: CRUD-сервіс однієї сутності `Task` з реєстрацією, login і JWT-авторизацією
 на TypeScript / NestJS / PostgreSQL, запуск через Docker Compose.
 
-> Статус на 20.11.2026: **закрито 7 етапів з 8** (каркас і `GET /health`; конфігурація й request flow;
-> PostgreSQL + Prisma; авторизація: register, login, JWT, guard; CRUD задач з перевіркою власника;
-> уніфіковане логування з request ID; Swagger і тести: 45 unit + 17 e2e на окремій базі). Лишився
-> етап 8 (Docker), прострочений: дедлайн Цілі 1 (31.10.2026) минув.
+> Статус на 15.12.2026: **закрито 7 етапів з 8, восьмий у роботі** (каркас і `GET /health`; конфігурація
+> й request flow; PostgreSQL + Prisma; авторизація: register, login, JWT, guard; CRUD задач з перевіркою
+> власника; уніфіковане логування з request ID; Swagger і тести: 45 unit + 17 e2e на окремій базі).
+> Етап 8: Dockerfile і Compose готові, увесь стек стартує однією командою. Лишилися репетиція clean start
+> зі свіжого клону і демо ментору. Дедлайн Цілі 1 (31.10.2026) минув.
+
+## Швидкий старт (Docker)
+
+Потрібні лише Git і запущений Docker Desktop (перевірено на Docker 29.9 і Compose v5.6).
+Node на машині не потрібен, вільними мають бути порти 3000 і 5432.
+
+```bash
+git clone <repo-url> taskflow-api && cd taskflow-api
+cp .env.example .env
+```
+
+У `.env` заміни `change-me` (у `POSTGRES_PASSWORD`, `DATABASE_URL`, `TEST_DATABASE_URL`) на один
+згенерований пароль і впиши `JWT_SECRET`. Генеруй, а не вигадуй: символи `@ : / # ?` зламають URL бази.
+Перша команда дає пароль бази (однаковий у трьох місцях), друга — `JWT_SECRET`:
+
+```bash
+openssl rand -hex 16
+openssl rand -hex 32
+```
+
+Одна команда збирає образи, піднімає базу, застосовує міграції, заповнює демо-дані й запускає API:
+
+```bash
+docker compose up -d --build --wait
+```
+
+Перший запуск займає ~3 хв (завантаження `node:24-alpine` і `npm ci` в образі), повторні — секунди.
+Таблиці руками створювати не треба: це робить сервіс `migrate`. Перевірка:
+
+```bash
+docker compose ps -a
+curl -s localhost:3000/health
+open http://localhost:3000/docs
+```
+
+Очікувано: `api` і `db` — `healthy`, `migrate` — `Exited (0)`; `/health` повертає `{"status":"ok",…}`;
+`/docs` відкриває Swagger UI.
+
+Демо-користувачі `alice@example.com` і `bob@example.com`, пароль — `SEED_USER_PASSWORD` з `.env`.
+Приклади запитів — у розділі «Приклади запитів», команди Compose — у «Docker Compose: команди».
+Змінив код — запускай з `--build`, інакше Compose візьме старий образ.
 
 ---
 
@@ -23,9 +65,54 @@
 | Авторизація | `@nestjs/jwt` 12.0.5 (JWT, HS256) + `argon2` 0.45.2 (хеш паролів, argon2id); версії зафіксовані точно |
 | Документація API | `@nestjs/swagger` 12.1.2 (точна версія, лінійка під Nest 12) + CLI-плагін; Swagger UI на `/docs`, OpenAPI JSON на `/docs-json` |
 | Тести | Jest (unit) + Supertest (e2e) |
-| Контейнеризація | Docker Compose — поки лише сервіс `db`; Dockerfile для API — до 31.10.2026 |
+| Контейнеризація | Docker (multi-stage `Dockerfile` на `node:24-alpine`) + Docker Compose: сервіси `db`, `migrate`, `api` |
 
 ## Архітектура
+
+### Контейнери: `db`, `migrate`, `api`
+
+```mermaid
+flowchart LR
+    subgraph mac["Mac"]
+        client["curl, браузер /docs"]
+        dev["npm run start:dev,<br/>prisma CLI, DBeaver"]
+    end
+    subgraph net["мережа compose: taskflow-api_default"]
+        api["api<br/>target runtime<br/>node dist/main.js"]
+        migrate["migrate (одноразовий)<br/>target build<br/>migrate deploy → db seed"]
+        db[("db<br/>postgres:18-alpine<br/>volume pgdata")]
+    end
+    client -- "localhost:3000" --> api
+    dev -- "localhost:5432" --> db
+    api -- "db:5432" --> db
+    migrate -- "db:5432" --> db
+```
+
+Усередині мережі Compose сервіси звертаються один до одного за іменем: для контейнера `localhost` —
+це він сам, тому `api` і `migrate` отримують `DATABASE_URL` з хостом `db`, а `.env` на Mac лишається
+з `localhost`. З Mac до контейнерів ідуть лише через опубліковані порти `3000` і `5432`.
+
+**Порядок старту** задають умови `depends_on`, без `sleep`:
+
+| Сервіс | Чекає | Потім |
+|---|---|---|
+| `db` | — | `healthy`, коли `pg_isready` відповідає (кожні 5 с) |
+| `migrate` | `db: service_healthy` | `prisma migrate deploy` → `prisma db seed` → `Exited (0)` |
+| `api` | `db: service_healthy` + `migrate: service_completed_successfully` | `SELECT 1` на старті → `healthy`, коли `wget /health` відповідає |
+
+Якщо міграція чи seed упали (`Exited (1)`), `api` не стартує взагалі: краще не працювати, ніж працювати
+зі старою схемою.
+
+**Образ.** Один `Dockerfile`, три стадії:
+
+| Стадія | Що робить | Хто використовує |
+|---|---|---|
+| `build` | `npm ci` з усіма залежностями (`postinstall` генерує клієнт Prisma) → `nest build` | сервіс `migrate`: йому потрібні CLI Prisma і `tsx` |
+| `prune` | `npm prune --omit=dev --omit=optional` | лише як джерело для `runtime` |
+| `runtime` | чистий `node:24-alpine` + `package.json`, prod-`node_modules`, `dist/`; `USER node`, `HEALTHCHECK` | сервіс `api` (448 MB) |
+
+Секретів в образі немає: `.env` не потрапляє навіть у контекст збірки (`.dockerignore`), а значення
+Compose підставляє в `environment:` під час запуску.
 
 ### Старт застосунку і валідація конфігурації
 
@@ -223,7 +310,9 @@ Prisma `P2025` → фільтр → 404 (`Resource not found`). `ownerId` бер
 ### Структура
 
 ```
-compose.yaml             # сервіс db: PostgreSQL 18
+compose.yaml             # сервіси db (PostgreSQL 18), migrate (міграції + seed), api
+Dockerfile               # multi-stage: build → prune → runtime (node:24-alpine, USER node, HEALTHCHECK)
+.dockerignore            # що не потрапляє в контекст збірки: node_modules, dist, .env, .git, docs
 prisma7.config.ts        # конфіг Prisma CLI: .env, схема, міграції, команда seed
 nest-cli.json            # Nest CLI: плагін @nestjs/swagger дописує OpenAPI-метадані в *.dto.ts під час збірки
 prisma/
@@ -287,9 +376,11 @@ test/
 └── logging.e2e-spec.ts  # X-Request-Id у відповіді, пароль не потрапляє в лог
 ```
 
-## Запуск локально
+## Локальна розробка (API на Mac)
 
-Потрібні: Node 24 (`nvm`), запущений Docker Desktop.
+Для щоденної роботи: у Docker лише база, а API запускається на Mac у watch-режимі. Потрібні:
+Node 24 (`nvm`), запущений Docker Desktop. Якщо перед цим працював повний стек, звільни порт 3000:
+`docker compose stop api`.
 
 1. Залежності (`postinstall` одразу генерує Prisma Client у `src/generated/prisma`):
 
@@ -301,12 +392,13 @@ test/
 2. Конфіг: скопіюй приклад і впиши свій пароль бази в **обидва** місця —
    `POSTGRES_PASSWORD` і `DATABASE_URL`. Пароль генеруй, а не вигадуй: символи
    `@ : / # ?` зламають `DATABASE_URL`. Окремо згенеруй `JWT_SECRET`: у прикладі він
-   порожній навмисно, і без нього API не стартує.
+   порожній навмисно, і без нього API не стартує. Перший `openssl` дає пароль для
+   `POSTGRES_PASSWORD` і `DATABASE_URL`, другий — `JWT_SECRET`:
 
    ```bash
    cp .env.example .env
-   openssl rand -hex 16   # → POSTGRES_PASSWORD і пароль у DATABASE_URL
-   openssl rand -hex 32   # → JWT_SECRET
+   openssl rand -hex 16
+   openssl rand -hex 32
    ```
 
 3. База (команда чекає, поки healthcheck скаже `healthy`):
@@ -358,25 +450,33 @@ Seed створює `alice@example.com` і `bob@example.com` по 3 задачі
 Структуру бази змінюємо **лише** через `schema.prisma` і міграції. Правки таблиць напряму
 (`psql`, DBeaver) Prisma помітить як drift і запропонує скинути базу.
 
-## База даних (Docker Compose)
+## Docker Compose: команди
 
-`compose.yaml` описує один сервіс `db`: образ `postgres:18-alpine`, порт `5432:5432`,
-іменований volume `pgdata` і healthcheck `pg_isready`. Логін, пароль і назву бази
-Compose бере з `.env` (`POSTGRES_*`); якщо змінної немає, старт зупиняється з її назвою.
+`compose.yaml` описує три сервіси (див. «Архітектура → Контейнери»). Значення `${…}` Compose бере
+з `.env`; якщо обов'язкової змінної немає, жодна команда не виконується, а в помилці є її назва.
 
 | Команда | Що робить | Дані |
 |---|---|---|
-| `docker compose up -d --wait db` | створити й запустити базу, дочекатися `healthy` | лишаються |
-| `docker compose ps` | стан контейнера: `Up … (healthy)` | — |
-| `docker compose logs -f db` | лог бази наживо (`Ctrl+C` зупиняє лише показ) | — |
+| `docker compose up -d --build --wait` | зібрати образи, підняти весь стек, дочекатися `healthy` | лишаються |
+| `docker compose up -d --wait db` | лише база (для локальної розробки) | лишаються |
+| `docker compose ps -a` | стан сервісів; `-a` показує й завершений `migrate` | — |
+| `docker compose logs migrate` | вивід міграцій і seed | — |
+| `docker compose logs -f api` | лог API наживо, JSON (`Ctrl+C` зупиняє лише показ) | — |
+| `docker compose logs --no-log-prefix api \| grep <request-id>` | знайти запит за `X-Request-Id` | — |
 | `docker compose exec db psql -U taskflow -d taskflow` | консоль бази (вихід — `\q`) | — |
-| `docker compose stop db` / `start db` | зупинити / запустити той самий контейнер | лишаються |
-| `docker compose down` | видалити контейнер і мережу | лишаються |
+| `docker compose stop api` | звільнити порт 3000 для `npm run start:dev` | лишаються |
+| `docker compose down` | видалити контейнери й мережу | лишаються |
 | `docker compose down -v` | те саме + видалити volume | **зникають** |
+
+`docker compose config --quiet` перевіряє файл без запуску. Без `--quiet` команда друкує файл
+з уже підставленими паролями: не копіюй цей вивід у чат, issue чи README.
 
 `POSTGRES_*` застосовуються **лише при першому старті** з порожнім volume. Змінив
 пароль у `.env` пізніше — база про це не дізнається; потрібен `docker compose down -v`
 і запуск заново.
+
+Seed запускається при кожному `up` і перезаписує задачі `alice@` і `bob@`: після перезапуску
+стеку їхні дані знову демонстраційні. Задачі інших користувачів лишаються.
 
 ## Environment variables
 
@@ -398,6 +498,22 @@ Compose бере з `.env` (`POSTGRES_*`); якщо змінної немає, �
 за невалідного значення застосунок не запускається й пише, яка змінна та яке правило не пройшли.
 Таку змінну треба додати одночасно в клас `EnvironmentVariables`, `.env.example` і цю таблицю.
 `POSTGRES_*` застосунок не використовує, тому в класі їх немає — їх перевіряє сам Compose.
+
+### Хто що бачить у Docker
+
+`.env` читає Compose на Mac, а не контейнер: у контейнер потрапляє лише те, що явно перелічено
+в `environment:` сервісу (не `env_file`). Тому кожен сервіс бачить мінімум.
+
+| Змінна | `db` | `migrate` | `api` | Звідки значення в контейнері |
+|---|---|---|---|---|
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | так | — | — | з `.env` |
+| `DATABASE_URL` | — | так | так | **збирає Compose** з `POSTGRES_*` і хоста `db`; рядок з `.env` (`localhost`) не використовується |
+| `JWT_SECRET` | — | — | так | з `.env`, обов'язкова (`:?`) |
+| `JWT_EXPIRES_IN_SECONDS` | — | — | так | з `.env`, інакше `3600` |
+| `LOG_LEVEL` | — | — | так | з `.env`, інакше `log` |
+| `NODE_ENV` / `PORT` | — | — | так | задано в `compose.yaml`: `production` (JSON-логи) і `3000`; значення з `.env` не використовуються |
+| `SEED_USER_PASSWORD` | — | так | — | з `.env`, обов'язкова |
+| `TEST_DATABASE_URL` | — | — | — | лише для `npm run test:e2e` на Mac |
 
 Повний перелік — у `.env.example`. Файл `.env` **не потрапляє в git**.
 Секрети (паролі БД, `JWT_SECRET`) зберігаються лише локально в `.env`,
@@ -574,11 +690,11 @@ curl -s -o /dev/null -w '%{http_code}\n' -X DELETE localhost:3000/tasks/36 -H "$
 Помилки на тих самих маршрутах:
 
 ```bash
-curl -s localhost:3000/tasks/36 -H "$AUTH"                      # уже видалена
-# 404 {"message":"Task not found","error":"Not Found","statusCode":404}
+curl -s localhost:3000/tasks/36 -H "$AUTH"
+# 404 (уже видалена) {"message":"Task not found","error":"Not Found","statusCode":404}
 
-curl -s -X PATCH localhost:3000/tasks/28 -H "$AUTH" -H "$JSON" -d '{"title":"hacked"}'   # задача bob
-# 404 {"message":"Resource not found","error":"Not Found","statusCode":404}
+curl -s -X PATCH localhost:3000/tasks/28 -H "$AUTH" -H "$JSON" -d '{"title":"hacked"}'
+# 404 (задача bob) {"message":"Resource not found","error":"Not Found","statusCode":404}
 
 curl -s -X POST localhost:3000/tasks -H "$AUTH" -H "$JSON" -d '{"title":"x","ownerId":2}'
 # 400 {"message":["property ownerId should not exist"],"error":"Bad Request","statusCode":400}
@@ -645,6 +761,13 @@ curl -s localhost:3000/tasks/abc -H "$AUTH"
 
 `warn` і `error` ідуть у stderr, решта — у stdout. Щоб зберегти весь лог у файл: `… 2>&1 | tee /tmp/taskflow.log`.
 
+**У Docker** `HEALTHCHECK` раз на 30 с робить `GET /health`, і кожна проба — звичайний залогований запит
+(~120 рядків на годину). Це не чужий клієнт. Рахуючи чи шукаючи запити, відкидай їх:
+
+```bash
+docker compose logs --no-log-prefix api | grep '"context":"HTTP"' | grep -v '"path":"/health"'
+```
+
 ## Прийняті технічні рішення
 
 | Рішення | Причина |
@@ -659,7 +782,7 @@ curl -s localhost:3000/tasks/abc -H "$AUTH"
 | `ConfigModule.forRoot({ isGlobal: true, validate })` | Щоб `.env` читався й перевірявся на старті: помилка конфігурації видна одразу, а не під час першого запиту |
 | Валідація env через `class-validator` + `class-transformer` | Ті самі бібліотеки працюють і для DTO (`ValidationPipe`) — одна система валідації замість двох |
 | Окремий `health`-модуль замість дефолтного `AppController` | `GET /health` знадобиться для healthcheck при деплої (Ціль 2) |
-| PostgreSQL 18 у Docker Compose, поки лише сервіс `db` | Версія й налаштування бази описані у файлі в git і відтворюються однією командою — на відміну від Homebrew чи Postgres.app. Мажор фіксуємо тегом `18-alpine`, як Node і Nest. API контейнеризуємо на етапі 31.10 — додавши сервіс у той самий файл |
+| PostgreSQL 18 у Docker Compose | Версія й налаштування бази описані у файлі в git і відтворюються однією командою — на відміну від Homebrew чи Postgres.app. Мажор фіксуємо тегом `18-alpine`, як Node і Nest. На етапі 8 у той самий файл додано сервіси `migrate` і `api` |
 | Volume монтується в `/var/lib/postgresql`, а не в `/var/lib/postgresql/data` | В образах 18+ змінилася структура даних (`PGDATA=/var/lib/postgresql/18/docker`); зі старим шляхом із туторіалів контейнер не стартує |
 | Healthcheck `pg_isready -h localhost` | Під час ініціалізації образ піднімає тимчасовий сервер лише на unix-сокеті; перевірка по TCP стає `healthy` тільки для справжнього сервера — того, до якого ходять клієнти |
 | Prisma 7.10.1, точні версії без `^` | На npm `prisma@latest` — це `8.0.0-rc`, а `@prisma/client@latest` — 7.10.1: встановлення без версії дало б несумісну пару CLI і клієнта |
@@ -713,10 +836,26 @@ curl -s localhost:3000/tasks/abc -H "$AUTH"
 | `TEST_DATABASE_URL` з обов'язковим суфіксом `_test`; `setup-env.ts` підміняє нею `DATABASE_URL` | Помилка конфігурації дає червоний прогін ще в `globalSetup`, а не стерту dev-базу. Застосунок знає лише `DATABASE_URL`, тож його код про тести не знає; у `EnvironmentVariables` змінну не оголошено |
 | `globalSetup` з `prisma migrate deploy`, не `migrate dev` і не `db push` | `deploy` лише застосовує закомічені SQL-файли: без запитань, без shadow-бази, без нових міграцій. `db push` оминає файли міграцій, і тести перевіряли б не ту схему, що поїде на прод |
 | `TRUNCATE` у `beforeEach` (не `afterEach`), `--runInBand`, користувачі через API | Тест не залежить від того, як закінчився попередній, навіть упавший, а дані впалого тесту лишаються для розбору. Спільна база вимагає файлів по черзі. Реєстрація через API перевіряє її мимохідь |
+| Multi-stage `Dockerfile`: `build` → `prune` → `runtime` (етап 8) | У фінальний образ потрапляють лише `package.json`, prod-`node_modules` і `dist/`: 448 MB замість ~1,5 GB збирального. `npm ci` стоїть до `COPY . .`, тож шар із залежностями лишається в кеші, поки змінюється лише код |
+| `npm prune --omit=dev --omit=optional` у проміжній стадії, а не `npm ci --omit=dev` у runtime | `prisma` і `typescript` — optional peer `@prisma/client` (`devOptional` у lockfile): `--omit=dev` їх однаково ставить (образ 807 MB), а `npm ci --omit=dev --omit=optional` падає на `postinstall` (`prisma: not found`). `prune` install-скриптів не запускає, тож прибирає обидва без падіння |
+| `moduleFormat = "cjs"` у генераторі Prisma | Без нього генератор вгадує формат з оточення: на Mac поруч `tsconfig.json` → CommonJS, а в збирачі на момент `npm ci` його ще немає → ESM з `import.meta`, і контейнер падає з `exports is not defined in ES module scope`. Альтернатива (копіювати `tsconfig.json` перед `npm ci`) прив'язує формат до порядку `COPY` і скидає кеш `npm ci` при кожній зміні `tsconfig` |
+| Окремий одноразовий сервіс `migrate` (target `build`), а не міграції в `CMD` API | Runtime-образ без CLI Prisma і схеми; впала міграція — API не стартує (`service_completed_successfully`); окремий лог. На Render те саме стане pre-deploy командою |
+| `environment:` з явним списком, а не `env_file: .env` | Контейнер бачить лише потрібне: API не отримує `SEED_USER_PASSWORD`, `TEST_DATABASE_URL` і `DATABASE_URL` з `localhost`. `DATABASE_URL` для контейнерів збирається з тих самих `POSTGRES_*`, тож пароль не може розійтися з базою |
+| `.dockerignore`: `node_modules`, `dist`, `src/generated`, `.env*`, `.git`, `docs` | Секрет у шарі образу лишається назавжди, навіть після `rm`, тому `.env` не потрапляє навіть у контекст. macOS-пакети не перезаписують Linux-пакети при `COPY . .`. Контекст — сотні КБ |
+| `USER node`, `CMD ["node", "dist/main.js"]` (exec-форма) | Процес не root: зламаний застосунок не дає root у контейнері. Exec-форма робить `node` процесом PID 1, тож `docker stop` доставляє йому SIGTERM, і `enableShutdownHooks` закриває пул бази |
+| `HEALTHCHECK` на `/health`: `--start-interval=2s`, далі `--interval=30s` | Кожна проба — рядок у лозі. Часто перевіряємо лише під час старту (`--wait` не чекає зайвого), а потім раз на 30 с: ~120 рядків на годину замість 360 при 10 с. `/health` не прибираємо з логування: DoD вимагає рядок на кожен запит |
+| Swagger `/docs` лишається в production-образі | Для демо зручно, а guard не обходиться: «Try it out» без токена отримує 401. Закривати чи вимикати змінною на Render — рішення Цілі 2, перед публічним деплоєм |
 
 ## Troubleshooting
 
 **`Cannot find module '@nestjs/config'`** — не виконано `npm install` після клонування.
+
+**`zsh: command not found: #`, `quote>` або зайві аргументи (`rand: Extra option`) після вставки команд** —
+у zsh на macOS коментарі в терміналі за замовчуванням вимкнені (опція `interactivecomments`). Рядок
+`# 200 …` стає командою `#`, коментар після команди — її аргументами, а апостроф у коментарі
+(`запам'ятай`) відкриває лапки, і zsh чекає закривальної (`quote>`; вийти — Ctrl+C, команди з
+блоку не виконано). У README коментарів після команд немає, рядки `# …` з відповідями можна не
+копіювати. Увімкнути коментарі: `setopt interactivecomments`, назавжди — тим самим рядком у `~/.zshrc`.
 
 **Порт зайнято (`EADDRINUSE`)** — змінити `PORT` у `.env` або звільнити порт:
 `lsof -i :3000` і далі `kill <PID>`.
@@ -931,6 +1070,44 @@ guard глобальний і закриває все, що не позначе�
 **`expected 404 "Not Found", got 200 "OK"` у `returns 404 for another user's task…`** — це не помилка тесту,
 а дірка в ownership: в одному з `where` у `TasksService` немає `ownerId`. Номер рядка в стеку показує метод.
 
+### Docker (повний стек)
+
+Спершу визнач, **чий лог читати**: помилка до старту контейнерів — це Compose (сам вивід команди),
+`Exited (1)` у `migrate` — `docker compose logs migrate`, `api` не `healthy` — `docker compose logs api`.
+
+**`error while interpolating services.api.environment.JWT_SECRET: required variable JWT_SECRET is missing a value`** —
+змінної немає в `.env` або вона порожня. Жоден контейнер не чіпали: Compose перевіряє `:?`-змінні до старту.
+
+**`Bind for 0.0.0.0:3000 failed: port is already allocated`** — порт 3000 зайнятий, найчастіше `npm run start:dev`
+у сусідньому терміналі (`lsof -nP -iTCP:3000 -sTCP:LISTEN`). Зупини його або повний стек, працювати разом вони не можуть.
+
+**`service "migrate" didn't complete successfully: exit 1`** — міграція або seed упали, і `api` навмисно не стартував.
+Причина в `docker compose logs migrate`. Найчастіше `P1000: Authentication failed`: пароль у `.env` змінили після
+першого старту, а volume пам'ятає старий (див. `POSTGRES_*` вище). Поверни пароль або `docker compose down -v`.
+
+**`api` довго `starting`, потім `unhealthy`** — застосунок не відповідає на `/health`, найчастіше впав на старті.
+`docker compose ps -a api` покаже `Exited (1)`, а `docker compose logs api` — причину: невалідний env (`Validation failed for env`)
+або недоступна база (`P2010 … Can't reach database server at db` з `onModuleInit` у стеку). Ці рядки текстові, не JSON:
+вони виникають до `useLogger`.
+
+**`ReferenceError: exports is not defined in ES module scope`** у `dist/generated/prisma/client.js` — клієнт Prisma
+згенеровано як ESM. Перевір, що в `generator client` у `prisma/schema.prisma` є `moduleFormat = "cjs"`, і перезбери
+з `--build`. Перевірка: `docker compose run --rm --no-deps api grep -c import.meta dist/generated/prisma/client.js` → `0`.
+
+**Змінив код, а контейнер поводиться по-старому** — `up` без `--build` бере вже зібраний образ. Завжди `up -d --build --wait`.
+
+**`/health` каже `ok`, а запити дають 500** — база впала під час роботи. `/health` перевіряє лише, що процес живий
+(див. «Відомі обмеження»); причина в `docker compose logs api`: `Can't reach database server at db`.
+
+**`npm warn install-scripts … not yet covered by allowScripts`** у виводі збірки — npm 11 не запускає install-скрипти
+залежностей без дозволу. Очікувано: `argon2` бере готову musl-збірку, а клієнт Prisma генерує наш `postinstall`.
+
+**Рамка `Update available 7.10.1 -> 8.0.0-rc…`** у лозі `migrate` — CLI Prisma повідомляє про новий мажор. Не оновлюй:
+версії зафіксовано свідомо (див. «Прийняті технічні рішення»).
+
+**`exec format error`** — образ зібрано під іншу архітектуру процесора (Mac на Apple Silicon збирає `linux/arm64`).
+Локально не виникає; для деплою на `amd64` (Ціль 2) образ збиратиме CI.
+
 ## Відомі обмеження
 
 - `id` у шляху більший за 2 147 483 647 (межа `integer`) → 500 (Prisma `P2020`, PostgreSQL `22003`).
@@ -967,6 +1144,14 @@ guard глобальний і закриває все, що не позначе�
 - У `/docs` немає схем відповідей: контролери повертають Prisma-типи (`Task` — `type`, не клас), і плагін
   їх не бачить. Потрібні окремі response-класи (`TaskResponseDto` + `@ApiOkResponse`) — поза DoD.
 - `@IsNotEmpty()` не дає `minLength: 1` у схемі: плагін це правило не переносить; валідація працює.
+- У Docker `HEALTHCHECK` пише рядок `"path":"/health"` у лог раз на 30 с. Рахуючи запити, їх відкидають
+  `grep -v`. Якщо на Render це заважатиме, `/health` можна логувати рівнем `debug` (Ціль 2).
+- `/docs` відкритий і в production-образі: повна карта API полегшує розвідку. Вимкнути змінною
+  або закрити паролем — рішення Цілі 2, перед публічним деплоєм.
+- Образ збирається під архітектуру машини (на Mac з Apple Silicon — `linux/arm64`); для `amd64`-сервера
+  потрібна окрема збірка (Ціль 2, CI).
+- `migrate` використовує збиральну стадію образу (~1,5 GB з усіма devDependencies): лише локально,
+  у production-образ API вона не потрапляє.
 
 ## Журнал етапів (Ціль 1)
 
@@ -1020,4 +1205,18 @@ guard глобальний і закриває все, що не позначе�
   - [x] навмисні збої: немає змінної, не та база, база впала, прибраний `ownerId` у `findOne` (ловлять і e2e, і unit)
   - [x] тест після практики, частина 1 (Swagger) — 9 / 10 (20.11)
   - [x] тест після практики, частина 2 (тести) — 8 / 10 (21.11)
-- [ ] **31.10** Dockerfile і Docker Compose, clean start за README, демо — 🔴 прострочено
+- [x] **31.10** Dockerfile і Docker Compose, clean start за README, демо — ✅ 16.12 (із запізненням)
+  - [x] `moduleFormat = "cjs"` у генераторі Prisma: однаковий CommonJS-клієнт на Mac і в Docker
+  - [x] `.dockerignore`: контекст збірки ~650 КБ, без `.env`, `node_modules`, `.git`, `docs`
+  - [x] multi-stage `Dockerfile` (`build` → `prune` → `runtime`): 448 MB, `USER node`, без CLI Prisma і TypeScript, `HEALTHCHECK`
+  - [x] `compose.yaml`: одноразовий `migrate` (міграції + seed) і `api`; порядок через `service_healthy` / `service_completed_successfully`
+  - [x] clean start на порожньому volume однією командою: міграцію застосовано, seed виконано, `api` `healthy` (холодна збірка ~3 хв)
+  - [x] сценарій у контейнері: login, CRUD, чуже → 404, без токена → 401, пошук у лозі за `X-Request-Id`, токена в лозі немає
+  - [x] README: швидкий старт, контейнери й порядок старту, env у Docker, troubleshooting, рішення
+  - [x] тест після практики — 9 / 10 (16.12)
+  - [ ] автор: огляд образу, навмисні збої (база впала, немає `JWT_SECRET`, впала міграція, старий образ) — не відмічено
+  - [ ] автор: clean start зі свіжого клону за README, час старту — не відмічено
+  - [ ] демо ментору — веде автор окремо
+
+**Ціль 1 закрито 16.12.2026** рішенням автора (дедлайн 31.10.2026). Три пункти етапу 31.10 без галочки
+залишено відкритими свідомо: етап закрито без них.

@@ -6,6 +6,9 @@ generator client {
   output              = "../src/generated/prisma"
   // Extensionless imports in generated code, so Jest (ts-jest) can resolve them
   importFileExtension = ""
+  // Explicit: otherwise inferred from tsconfig.json, which the Docker build stage
+  // does not have yet when postinstall runs prisma generate (that yields ESM).
+  moduleFormat        = "cjs"
 }
 
 datasource db {

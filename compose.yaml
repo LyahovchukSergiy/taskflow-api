@@ -19,5 +19,42 @@ services:
       timeout: 3s
       retries: 10
 
+  # One-shot job: apply committed migrations, seed demo data, exit 0.
+  # Uses the `build` stage: it still has the prisma CLI and tsx (devDependencies).
+  migrate:
+    build:
+      context: .
+      target: build
+    command: sh -c "npx prisma migrate deploy && npx prisma db seed"
+    environment:
+      # Inside the compose network the database host is the service name `db`.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:?SEED_USER_PASSWORD is not set in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    # Quoted: a bare `no` is the boolean false in YAML.
+    restart: 'no'
+
+  api:
+    build:
+      context: .
+      target: runtime
+    ports:
+      - '3000:3000'
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set in .env}
+      JWT_EXPIRES_IN_SECONDS: ${JWT_EXPIRES_IN_SECONDS:-3600}
+      LOG_LEVEL: ${LOG_LEVEL:-log}
+    depends_on:
+      db:
+        condition: service_healthy
+      # Never start against a database whose migrations failed.
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:

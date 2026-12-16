@@ -64,7 +64,7 @@ Kubernetes у продакшені, AI-інтеграції.
 
 ## 4. Roadmap
 
-### ЦІЛЬ 1 — Backend foundation (до 31.10.2026)
+### ЦІЛЬ 1 — Backend foundation (до 31.10.2026) — ✅ закрито 16.12.2026
 
 Створити й продемонструвати локально CRUD-сервіс з авторизацією; вміти самостійно
 пояснити шлях запиту від endpoint до бази даних і назад.
@@ -78,10 +78,10 @@ Kubernetes у продакшені, AI-інтеграції.
 | 15.10.2026 | CRUD `Task`, DTO-валідація, єдина обробка помилок, перевірка ownership | ✅ виконано 15.11 (із запізненням) |
 | 20.10.2026 | Уніфіковане логування: рівні, request ID, method/path/status/duration | ✅ виконано 16.11 (із запізненням) |
 | 25.10.2026 | Swagger/OpenAPI + мінімум 10 тестів, з них 3 e2e | ✅ виконано 20.11 (із запізненням) |
-| 31.10.2026 | Dockerfile і Docker Compose, clean start за README, демо | 🔴 прострочено |
+| 31.10.2026 | Dockerfile і Docker Compose, clean start за README, демо | ✅ виконано 16.12 (із запізненням), закрито рішенням автора; clean start зі свіжого клону, навмисні збої й демо не відмічені |
 
 Легенда: ✅ виконано · 🟡 частково · ⬜ не розпочато · 🔴 прострочено (дедлайн минув, етап не закрито).
-Статуси актуальні на **20.11.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
+Статуси актуальні на **16.12.2026**. Пункти PDP «20% взаємодія» і «10% навчання» трекаються
 локально в `docs/pdp/progress.md`.
 
 **Definition of Done для Цілі 1:**
@@ -100,7 +100,8 @@ Kubernetes у продакшені, AI-інтеграції.
 
 ### ЦІЛЬ 2 — Deployment & CI/CD (до 31.01.2027)
 
-**Ще не почалась.** Не робити нічого з цього розділу, поки Ціль 1 не закрита.
+**Ще не почалась.** Ціль 1 закрита 16.12.2026, тож можна починати. Дедлайни 15.11–15.12 минули ще до
+старту: перший крок Цілі 2 — аналіз і новий план етапів у межах 31.01.2027.
 
 Задеплоїти сервіс і налаштувати CI/CD. Рекомендована схема:
 **GitHub Actions → Render (Free Web Service, Dockerfile) → Neon PostgreSQL (Free)**.
@@ -184,12 +185,22 @@ npm run test:e2e           # end-to-end тести (база taskflow_test, TEST
 | JSDoc над полями DTO і методами контролерів — для користувача API; `//` для розробника — лише **під** JSDoc | `introspectComments` робить JSDoc описом і summary. `//` над `/** */` ховає його (парсер TSDoc), `@example` з пробілами без лапок відкидається |
 | Логер — вбудований `ConsoleLogger` + власний `RequestLoggingMiddleware` (не Pino), рішення 16.11.2026 | 0 нових залежностей, ~50 рядків коду, які автор пояснює сам; Nest 12 дає JSON, `flattenParams` і `redact` з коробки. Allowlist полів у middleware: секрети не логуються за побудовою. Відоме обмеження: request ID лише в HTTP-рядку; якщо знадобиться ID у всіх логах запиту — перехід на Pino (AsyncLocalStorage) |
 | e2e — на окремій базі `taskflow_test` у тому ж контейнері, рішення 20.11.2026: `TEST_DATABASE_URL` з обов'язковим суфіксом `_test`, `setup-env.ts` підміняє нею `DATABASE_URL`, `globalSetup` — `prisma migrate deploy`, `TRUNCATE` у `beforeEach`, `--runInBand` | e2e чистять усі таблиці: на dev-базі стирали б seed. Помилка конфігурації валить прогін ще в `globalSetup`, а не стирає дані. Код застосунку про тести не знає. `migrate deploy` (не `db push`) — та сама схема, що поїде на прод, і створює базу, якщо її немає. Спільна база вимагає файлів по черзі |
+| `moduleFormat = "cjs"` у генераторі Prisma, рішення 15.12.2026 (не копіювання `tsconfig.json` у збирач) | Без опції генератор вгадує формат за `tsconfig.json`; у збирачі Docker на момент `npm ci` його ще немає → ESM з `import.meta` → `exports is not defined in ES module scope`. Копіювання `tsconfig.json` прив'язало б формат до порядку `COPY` і скидало б кеш `npm ci` |
+| Multi-stage `Dockerfile` на `node:24-alpine`: `build` → `prune` (`npm prune --omit=dev --omit=optional`) → `runtime` з `USER node` | Образ 448 MB без CLI Prisma і TypeScript (вони `devOptional`: без `--omit=optional` — 807 MB). `prune` не запускає `postinstall`, тож не падає без CLI. `argon2` бере готову musl-збірку |
+| Міграції й seed — окремий одноразовий сервіс `migrate` (target `build`), `api` чекає `service_completed_successfully` | Runtime-образ без CLI; впала міграція → API не стартує; окремий лог. На Render — pre-deploy команда |
+| У compose явний `environment:` (не `env_file`), `DATABASE_URL` збирається з `POSTGRES_*` і хоста `db` | Контейнер бачить лише потрібне; пароль бази й URL не можуть розійтися; `.env` не потрапляє в образ (`.dockerignore`) |
+| `HEALTHCHECK` API: `--start-interval=2s`, `--interval=30s`; `/health` логується, як і будь-який запит | DoD вимагає рядок на кожен запит, тому не фільтруємо в middleware. Рідша проба після старту: ~120 рядків на годину замість 360, `--wait` не сповільнюється. Підрахунки — з `grep -v '"path":"/health"'` |
+| Swagger `/docs` у production-образі лишається (Ціль 1) | Потрібен на демо; guard не обходить. Що робити на Render — відкрите питання Цілі 2 |
 
 ### Відкриті — потребують рішення автора або ментора
 
 - **Видимість репозиторію:** зараз private. Для вимоги «CI блокує merge» (етап 31.12)
   потрібен або public-репозиторій, або платний план GitHub — на GitHub Free branch
   protection недоступний у приватних репозиторіях.
+- **`/docs` на Render (Ціль 2, до першого публічного деплою):** лишити відкритим, вимкнути
+  змінною (напр. `SWAGGER_ENABLED`, у валідації env, `.env.example` і README) чи закрити паролем.
+- **`/health` на Render (Ціль 2):** чи потрібна readiness-перевірка бази, і чи логувати `/health`
+  рівнем `debug`, якщо health check платформи засмічуватиме лог.
 
 ---
 
