@@ -1,24 +1,46 @@
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { HealthController } from './health.controller';
 import { HealthService } from './health.service';
 
+/** Builds the controller with a fake config that knows only RENDER_GIT_COMMIT. */
+async function createController(
+  commit: string | undefined,
+): Promise<HealthController> {
+  const module: TestingModule = await Test.createTestingModule({
+    controllers: [HealthController],
+    providers: [
+      HealthService,
+      {
+        provide: ConfigService,
+        useValue: {
+          get: (key: string) => (key === 'RENDER_GIT_COMMIT' ? commit : null),
+        },
+      },
+    ],
+  }).compile();
+
+  return module.get<HealthController>(HealthController);
+}
+
 describe('HealthController', () => {
-  let controller: HealthController;
-
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [HealthController],
-      providers: [HealthService],
-    }).compile();
-
-    controller = module.get<HealthController>(HealthController);
-  });
-
-  it('повертає статус ok', () => {
+  it('повертає статус ok', async () => {
+    const controller = await createController(undefined);
     expect(controller.check().status).toBe('ok');
   });
 
-  it('повертає uptime як невід’ємне число', () => {
+  it('повертає uptime як невід’ємне число', async () => {
+    const controller = await createController(undefined);
     expect(controller.check().uptimeSeconds).toBeGreaterThanOrEqual(0);
+  });
+
+  it('повертає commit, який задав Render', async () => {
+    const controller = await createController('3f1c9a2e');
+    expect(controller.check().commit).toBe('3f1c9a2e');
+  });
+
+  it('повертає commit: null, коли змінної немає (локально, тести)', async () => {
+    const controller = await createController(undefined);
+    expect(controller.check().commit).toBeNull();
   });
 });

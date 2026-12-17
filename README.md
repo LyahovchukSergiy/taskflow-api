@@ -2,13 +2,12 @@
 
 Навчальний backend-сервіс у межах PDP «Backend Development & Deployment 2026–2027».
 Мета Цілі 1: CRUD-сервіс однієї сутності `Task` з реєстрацією, login і JWT-авторизацією
-на TypeScript / NestJS / PostgreSQL, запуск через Docker Compose.
+на TypeScript / NestJS / PostgreSQL, запуск через Docker Compose. Мета Цілі 2: деплой на Render + Neon
+і CI/CD у GitHub Actions (див. «Деплой і CI/CD»).
 
-> Статус на 15.12.2026: **закрито 7 етапів з 8, восьмий у роботі** (каркас і `GET /health`; конфігурація
-> й request flow; PostgreSQL + Prisma; авторизація: register, login, JWT, guard; CRUD задач з перевіркою
-> власника; уніфіковане логування з request ID; Swagger і тести: 45 unit + 17 e2e на окремій базі).
-> Етап 8: Dockerfile і Compose готові, увесь стек стартує однією командою. Лишилися репетиція clean start
-> зі свіжого клону і демо ментору. Дедлайн Цілі 1 (31.10.2026) минув.
+> Статус на 17.12.2026: **Ціль 1 закрито 16.12.2026** (CRUD з JWT, логування з request ID, Swagger,
+> 50 unit + 17 e2e, Docker Compose). **Ціль 2 у роботі:** CI на кожен pull request і ruleset на `main`
+> працюють; Render і Neon налаштовуються. Схема — `docs/deployment.md`.
 
 ## Швидкий старт (Docker)
 
@@ -50,6 +49,21 @@ open http://localhost:3000/docs
 Демо-користувачі `alice@example.com` і `bob@example.com`, пароль — `SEED_USER_PASSWORD` з `.env`.
 Приклади запитів — у розділі «Приклади запитів», команди Compose — у «Docker Compose: команди».
 Змінив код — запускай з `--build`, інакше Compose візьме старий образ.
+
+## Деплой і CI/CD
+
+Схема, ролі hosting / database / HTTPS / CI, секрети, міграції, бюджет і перевірені факти про тарифи —
+у [`docs/deployment.md`](docs/deployment.md).
+
+- **CI** (`.github/workflows/ci.yml`) на кожен pull request у `main`: `npm ci`, `lint:check` (без `--fix`),
+  `build`, unit-тести, e2e на PostgreSQL 18 як service container, Docker build стадії `runtime` під amd64
+  з кешем шарів. Дві перевірки: `checks` і `docker-build`.
+- **Ruleset на `main`**: зміни лише через PR, обидві перевірки мають бути зеленими, без force-push.
+  Діє і на власника репозиторію.
+- **Production-міграції** (`.github/workflows/migrate.yml`): `prisma migrate deploy` на direct-рядку
+  Neon. Вручну — Actions → «Migrate production database» → Run workflow.
+- **Render Blueprint** (`render.yaml`): Free Web Service у Frankfurt, збірка з `Dockerfile`, health check
+  `/health`, auto-deploy вимкнено — деплой запускає GitHub Actions після CI і міграцій.
 
 ---
 
@@ -492,6 +506,7 @@ Seed запускається при кожному `up` і перезапису
 | `JWT_EXPIRES_IN_SECONDS` | ні | `3600` | ціле число ≥ 60 | Час життя access-токена в секундах; читає Nest (`JwtModule`) |
 | `LOG_LEVEL` | ні | `log` | `fatal` \| `error` \| `warn` \| `log` \| `debug` \| `verbose` (малими літерами) | Найдокладніший рівень, який ще друкується: `warn` залишає `fatal`, `error`, `warn`. Читає Nest (`main.ts`) |
 | `SEED_USER_PASSWORD` | так (seed) | — | рядок | Пароль демо-користувачів `alice@` і `bob@`; читає лише `prisma/seed.ts`, API її не бачить. Не секрет, але й не в коді |
+| `RENDER_GIT_COMMIT` | ні | — | hex SHA, 7–40 символів | Коміт поточного деплою. **Задає Render**, локально її немає. `GET /health` повертає її в полі `commit` (`null`, коли змінної немає); за нею workflow деплою чекає, поки новий коміт стане live. Читає Nest (`HealthService`) |
 | `TEST_DATABASE_URL` | так (e2e) | — | URL, назва бази **має закінчуватись на `_test`** | База для `npm run test:e2e`: той самий сервер і пароль, що в `DATABASE_URL`, інша назва бази. Читають лише `test/setup-env.ts` і `test/global-setup.ts`; застосунок її не бачить. e2e очищають у ній усі таблиці. **Секрет** |
 
 Змінні, які читає застосунок, валідуються на старті (`src/config/env.validation.ts`):
@@ -596,10 +611,14 @@ GET http://localhost:3000/health
 ```json
 {
   "status": "ok",
+  "commit": null,
   "uptimeSeconds": 42,
   "timestamp": "2026-08-11T09:00:00.000Z"
 }
 ```
+
+`commit` — SHA коміту, з якого зібрано версію, що відповідає (`RENDER_GIT_COMMIT`). На Render це рядок,
+локально — `null`.
 
 ### POST /auth/register
 
@@ -839,12 +858,12 @@ docker compose logs --no-log-prefix api | grep '"context":"HTTP"' | grep -v '"pa
 | Multi-stage `Dockerfile`: `build` → `prune` → `runtime` (етап 8) | У фінальний образ потрапляють лише `package.json`, prod-`node_modules` і `dist/`: 448 MB замість ~1,5 GB збирального. `npm ci` стоїть до `COPY . .`, тож шар із залежностями лишається в кеші, поки змінюється лише код |
 | `npm prune --omit=dev --omit=optional` у проміжній стадії, а не `npm ci --omit=dev` у runtime | `prisma` і `typescript` — optional peer `@prisma/client` (`devOptional` у lockfile): `--omit=dev` їх однаково ставить (образ 807 MB), а `npm ci --omit=dev --omit=optional` падає на `postinstall` (`prisma: not found`). `prune` install-скриптів не запускає, тож прибирає обидва без падіння |
 | `moduleFormat = "cjs"` у генераторі Prisma | Без нього генератор вгадує формат з оточення: на Mac поруч `tsconfig.json` → CommonJS, а в збирачі на момент `npm ci` його ще немає → ESM з `import.meta`, і контейнер падає з `exports is not defined in ES module scope`. Альтернатива (копіювати `tsconfig.json` перед `npm ci`) прив'язує формат до порядку `COPY` і скидає кеш `npm ci` при кожній зміні `tsconfig` |
-| Окремий одноразовий сервіс `migrate` (target `build`), а не міграції в `CMD` API | Runtime-образ без CLI Prisma і схеми; впала міграція — API не стартує (`service_completed_successfully`); окремий лог. На Render те саме стане pre-deploy командою |
+| Окремий одноразовий сервіс `migrate` (target `build`), а не міграції в `CMD` API | Runtime-образ без CLI Prisma і схеми; впала міграція — API не стартує (`service_completed_successfully`); окремий лог. На проді ту саму роль виконує job `migrate` у GitHub Actions: pre-deploy Render — лише на платних тарифах |
 | `environment:` з явним списком, а не `env_file: .env` | Контейнер бачить лише потрібне: API не отримує `SEED_USER_PASSWORD`, `TEST_DATABASE_URL` і `DATABASE_URL` з `localhost`. `DATABASE_URL` для контейнерів збирається з тих самих `POSTGRES_*`, тож пароль не може розійтися з базою |
 | `.dockerignore`: `node_modules`, `dist`, `src/generated`, `.env*`, `.git`, `docs` | Секрет у шарі образу лишається назавжди, навіть після `rm`, тому `.env` не потрапляє навіть у контекст. macOS-пакети не перезаписують Linux-пакети при `COPY . .`. Контекст — сотні КБ |
 | `USER node`, `CMD ["node", "dist/main.js"]` (exec-форма) | Процес не root: зламаний застосунок не дає root у контейнері. Exec-форма робить `node` процесом PID 1, тож `docker stop` доставляє йому SIGTERM, і `enableShutdownHooks` закриває пул бази |
 | `HEALTHCHECK` на `/health`: `--start-interval=2s`, далі `--interval=30s` | Кожна проба — рядок у лозі. Часто перевіряємо лише під час старту (`--wait` не чекає зайвого), а потім раз на 30 с: ~120 рядків на годину замість 360 при 10 с. `/health` не прибираємо з логування: DoD вимагає рядок на кожен запит |
-| Swagger `/docs` лишається в production-образі | Для демо зручно, а guard не обходиться: «Try it out» без токена отримує 401. Закривати чи вимикати змінною на Render — рішення Цілі 2, перед публічним деплоєм |
+| Swagger `/docs` лишається в production-образі і на Render (рішення 17.12.2026) | API client для фінального демо, а guard не обходиться: «Try it out» без токена отримує 401. Реєстрація однаково відкрита, реальних даних немає |
 
 ## Troubleshooting
 
@@ -1146,10 +1165,12 @@ guard глобальний і закриває все, що не позначе�
 - `@IsNotEmpty()` не дає `minLength: 1` у схемі: плагін це правило не переносить; валідація працює.
 - У Docker `HEALTHCHECK` пише рядок `"path":"/health"` у лог раз на 30 с. Рахуючи запити, їх відкидають
   `grep -v`. Якщо на Render це заважатиме, `/health` можна логувати рівнем `debug` (Ціль 2).
-- `/docs` відкритий і в production-образі: повна карта API полегшує розвідку. Вимкнути змінною
-  або закрити паролем — рішення Цілі 2, перед публічним деплоєм.
-- Образ збирається під архітектуру машини (на Mac з Apple Silicon — `linux/arm64`); для `amd64`-сервера
-  потрібна окрема збірка (Ціль 2, CI).
+- `/docs` відкритий і на проді: повна карта API полегшує розвідку. Свідоме рішення для демо (17.12.2026).
+- Локально образ збирається під архітектуру машини (на Mac з Apple Silicon — `linux/arm64`). Render і CI
+  збирають `linux/amd64`; що той самий `Dockerfile` там працює, перевірено через
+  `docker buildx build --platform linux/amd64`.
+- На Render Free сервіс засинає після 15 хв без запитів, і перший запит після цього чекає ~1 хв.
+  Перед демо варто відкрити `/health` заздалегідь.
 - `migrate` використовує збиральну стадію образу (~1,5 GB з усіма devDependencies): лише локально,
   у production-образ API вона не потрапляє.
 
@@ -1220,3 +1241,30 @@ guard глобальний і закриває все, що не позначе�
 
 **Ціль 1 закрито 16.12.2026** рішенням автора (дедлайн 31.10.2026). Три пункти етапу 31.10 без галочки
 залишено відкритими свідомо: етап закрито без них.
+
+## Журнал етапів (Ціль 2)
+
+Нові цілі замість дедлайнів PDP, що минули до старту (див. `CLAUDE.md`, розділ 4).
+
+- [ ] **17.12** (PDP 15.11) Схема деплою, акаунти, production image
+  - [x] схема, ролі hosting / database / DNS-HTTPS / CI-CD, бюджет, секрети, міграції — `docs/deployment.md`
+  - [x] факти про free-тарифи Render, Neon, GitHub з посиланнями; що лишилось припущенням — позначено
+  - [x] образ `runtime` збирається й працює під `linux/amd64` (`PORT=10000`, register / login)
+  - [ ] акаунти Render і Neon — автор
+- [ ] **18.12** (PDP 30.11) Neon, connection string і секрети через env, production migrations
+  - [x] історія git перевірена gitleaks — 0 знахідок; репозиторій відкрито (public)
+  - [x] job `migrate` (`prisma migrate deploy` на direct-рядку), environment `production` лише для `main`
+  - [x] `RENDER_GIT_COMMIT` у валідації env, `.env.example` і README; таймаут з'єднання з базою 10 с
+  - [ ] проєкт Neon (Frankfurt, Postgres 18), секрети в Render і GitHub — автор
+  - [ ] перша production-міграція
+- [ ] **19.12** (PDP 15.12) Деплой на Render за HTTPS, `/health`, логи за request ID, дані після redeploy
+  - [x] Blueprint `render.yaml`; `HEALTHCHECK` за `$PORT`; `/health` повертає `commit`
+  - [ ] сервіс створено, HTTPS, register / login / CRUD через `curl`
+  - [ ] запит із власним `X-Request-Id` знайдено в логах Render
+  - [ ] задача на місці після restart і redeploy
+- [ ] **21.12** (PDP 31.12) GitHub Actions на pull request, зламаний тест блокує merge
+  - [x] `ci.yml`: clean install, `lint:check`, build, unit, e2e на service container, Docker build з кешем
+  - [x] ruleset на `main`: PR, обов'язкові `checks` і `docker-build`, без force-push
+  - [ ] PR з навмисно зламаним тестом: merge заблоковано
+- [ ] **23.12** (PDP 15.01) Деплой з `main` лише після CI, міграції, smoke test
+- [ ] **30.12** (PDP 31.01) 3 деплої, вправа rollback / recovery, runbook; фінальне демо — до 31.01

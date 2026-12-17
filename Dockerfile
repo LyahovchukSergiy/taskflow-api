@@ -36,7 +36,10 @@ EXPOSE 3000
 # busybox wget is part of Alpine; /health is @Public(), no token needed.
 # Every probe is a logged request: probe every 2s while starting (fast `--wait`),
 # then every 30s once healthy (~120 log lines per hour instead of 360).
+# Shell form, so ${PORT} is read at run time: compose uses 3000, Render sets 10000.
+# Render decides health by its own probe of healthCheckPath (render.yaml);
+# its docs never mention this instruction, so it serves docker compose.
 HEALTHCHECK --interval=30s --start-interval=2s --start-period=30s --timeout=3s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:3000/health || exit 1
+  CMD wget -qO- "http://127.0.0.1:${PORT:-3000}/health" || exit 1
 
 CMD ["node", "dist/main.js"]
