@@ -1,0 +1,38 @@
+# Render Blueprint: the production web service as code.
+# Render reads this file once, when the Blueprint is created (New > Blueprint),
+# and on later Blueprint syncs. Spec: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: taskflow-api
+    runtime: docker
+    # Free instance: 0.1 CPU, 512 MB, sleeps after 15 min without traffic.
+    # Without this line Render picks a paid plan.
+    plan: free
+    # Next to Neon aws-eu-central-1. Cannot be changed after creation.
+    region: frankfurt
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Render's own probe: a new deploy goes live only after /health answers 2xx.
+    healthCheckPath: /health
+    # Never deploy on push: .github/workflows/deploy.yml calls the deploy hook
+    # only after CI and migrations passed. Quoted, as in Render's docs.
+    autoDeployTrigger: 'off'
+    envVars:
+      # JSON logs; Swagger stays on (decision of 17.12.2026, see README).
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: log
+      - key: JWT_EXPIRES_IN_SECONDS
+        value: '3600'
+      # Render generates a random 256-bit base64 value (44 chars) once;
+      # nobody ever sees or types it. Changing it logs out every user.
+      - key: JWT_SECRET
+        generateValue: true
+      # Neon POOLED connection string with ?sslmode=verify-full.
+      # sync: false — Render asks for the value when the Blueprint is created;
+      # it never comes from git.
+      - key: DATABASE_URL
+        sync: false
+      # PORT is not set here: Render sets 10000 and the app reads it.
