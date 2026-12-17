@@ -1,0 +1,47 @@
+# Applies the committed Prisma migrations to the production database (Neon).
+# By hand: Actions > "Migrate production database" > Run workflow (first setup,
+# recovery). deploy.yml calls it before every deploy.
+name: Migrate production database
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    name: migrate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Secrets of the `production` environment; only the main branch may use it.
+    environment: production
+    concurrency:
+      # Never two migrations at once, and never cancel one halfway.
+      group: production-migrate
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # The prisma CLI is a devDependency; postinstall also generates the client.
+      - run: npm ci
+
+      - name: prisma migrate deploy
+        env:
+          # DIRECT Neon endpoint (no -pooler): migrate holds an advisory lock,
+          # which PgBouncer in transaction mode cannot keep.
+          DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Secret MIGRATION_DATABASE_URL is not set in the production environment"
+            exit 1
+          fi
+          # Shows which migrations are pending; exits 1 when some are, so it never fails the job.
+          npx prisma migrate status || true
+          npx prisma migrate deploy
