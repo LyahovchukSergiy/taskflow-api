@@ -492,6 +492,7 @@ Seed запускається при кожному `up` і перезапису
 | `JWT_EXPIRES_IN_SECONDS` | ні | `3600` | ціле число ≥ 60 | Час життя access-токена в секундах; читає Nest (`JwtModule`) |
 | `LOG_LEVEL` | ні | `log` | `fatal` \| `error` \| `warn` \| `log` \| `debug` \| `verbose` (малими літерами) | Найдокладніший рівень, який ще друкується: `warn` залишає `fatal`, `error`, `warn`. Читає Nest (`main.ts`) |
 | `SEED_USER_PASSWORD` | так (seed) | — | рядок | Пароль демо-користувачів `alice@` і `bob@`; читає лише `prisma/seed.ts`, API її не бачить. Не секрет, але й не в коді |
+| `RENDER_GIT_COMMIT` | ні | — | hex SHA, 7–40 символів | Коміт поточного деплою. **Задає Render**, локально її немає. `GET /health` повертає її в полі `commit` (`null`, коли змінної немає); за нею workflow деплою чекає, поки новий коміт стане live. Читає Nest (`HealthService`) |
 | `TEST_DATABASE_URL` | так (e2e) | — | URL, назва бази **має закінчуватись на `_test`** | База для `npm run test:e2e`: той самий сервер і пароль, що в `DATABASE_URL`, інша назва бази. Читають лише `test/setup-env.ts` і `test/global-setup.ts`; застосунок її не бачить. e2e очищають у ній усі таблиці. **Секрет** |
 
 Змінні, які читає застосунок, валідуються на старті (`src/config/env.validation.ts`):

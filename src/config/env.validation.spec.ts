@@ -55,7 +55,11 @@ describe('validateEnv', () => {
       'LOG_LEVEL',
       'NODE_ENV',
       'PORT',
+      // Declared but optional: the key exists with `undefined` (class field
+      // semantics); ConfigModule copies only string values to process.env.
+      'RENDER_GIT_COMMIT',
     ]);
+    expect(config.RENDER_GIT_COMMIT).toBeUndefined();
     expect(config.JWT_EXPIRES_IN_SECONDS).toBe(3600);
   });
 
@@ -65,6 +69,10 @@ describe('validateEnv', () => {
     [
       'Neon host with query params',
       'postgresql://user:pass@ep-name-123.eu-central-1.aws.neon.tech/neondb?sslmode=require',
+    ],
+    [
+      'Neon pooled host with sslmode=verify-full',
+      'postgresql://user:pass@ep-name-123-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=verify-full',
     ],
     ['postgres:// alias', 'postgres://taskflow:secret@localhost:5432/taskflow'],
   ])('accepts DATABASE_URL with %s', (_case, url) => {
@@ -127,8 +135,21 @@ describe('validateEnv', () => {
       { ...REQUIRED_ENV, LOG_LEVEL: 'WARN' },
       /LOG_LEVEL/,
     ],
+    [
+      'RENDER_GIT_COMMIT is not a hex SHA',
+      { ...REQUIRED_ENV, RENDER_GIT_COMMIT: 'main' },
+      /RENDER_GIT_COMMIT/,
+    ],
   ])('throws when %s', (_case, input, message) => {
     expect(() => validateEnv(input)).toThrow(message);
+  });
+
+  it('keeps RENDER_GIT_COMMIT when Render sets a full SHA', () => {
+    const sha = '3f1c9a2e5b7d4c6e8f0a1b2c3d4e5f6a7b8c9d0e';
+    expect(
+      validateEnv({ ...REQUIRED_ENV, RENDER_GIT_COMMIT: sha })
+        .RENDER_GIT_COMMIT,
+    ).toBe(sha);
   });
 
   it.each([

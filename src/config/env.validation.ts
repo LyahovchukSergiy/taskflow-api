@@ -5,8 +5,10 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsOptional,
   IsString,
   IsUrl,
+  Matches,
   Min,
   MinLength,
   Max,
@@ -82,6 +84,19 @@ export class EnvironmentVariables {
   @IsIn(LOG_LEVEL_ORDER)
   @Expose()
   LOG_LEVEL: LogLevel = 'log';
+
+  /**
+   * Git commit of the running build. Render sets it on every deploy; locally
+   * and in tests it is absent.
+   *
+   * `GET /health` returns it, so the deploy workflow can wait until exactly
+   * this commit is live, and anyone can see which version serves requests,
+   * also after a rollback.
+   */
+  @IsOptional()
+  @Matches(/^[0-9a-f]{7,40}$/)
+  @Expose()
+  RENDER_GIT_COMMIT?: string;
 }
 
 /**
