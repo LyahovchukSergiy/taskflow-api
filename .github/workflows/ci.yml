@@ -1,0 +1,91 @@
+# Checks every pull request into main. deploy.yml calls the same workflow on a
+# push to main, so production gets only a commit that passed exactly these checks.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+# Read the code, nothing else: no write access to the repo, packages or deployments.
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a PR cancels its outdated run. When deploy.yml calls this
+  # workflow there is no PR number, the group is the unique run id and nothing is cancelled.
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    # A throwaway PostgreSQL for the e2e tests: created for this job, deleted after it.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: taskflow
+          # Not a secret: the database lives only inside this job and is not reachable from outside.
+          POSTGRES_PASSWORD: taskflow
+          POSTGRES_DB: taskflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h localhost -U taskflow -d taskflow_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      # test/setup-env.ts copies it into DATABASE_URL; the `_test` suffix is required.
+      TEST_DATABASE_URL: postgresql://taskflow:taskflow@localhost:5432/taskflow_test
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          # Caches ~/.npm keyed by package-lock.json; node_modules is still installed clean.
+          cache: npm
+
+      # Clean install from the lockfile; postinstall runs `prisma generate`.
+      - run: npm ci
+
+      # The app refuses to start without a 32+ char key. A fresh random one per run,
+      # masked in the log: no key lives in the repository, not even a test one.
+      - name: Generate JWT_SECRET for this run
+        run: |
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          echo "JWT_SECRET=$secret" >> "$GITHUB_ENV"
+
+      # Without --fix: CI reports problems instead of silently repairing them.
+      - run: npm run lint:check
+      - run: npm run build
+      - run: npm test
+      # globalSetup applies the committed migrations to the service database first.
+      - run: npm run test:e2e
+
+  docker:
+    name: docker-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+
+      # The same runtime stage that Render builds, on the same linux/amd64.
+      # Layer cache in GitHub Actions cache: an unchanged package-lock.json skips `npm ci`.
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: runtime
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

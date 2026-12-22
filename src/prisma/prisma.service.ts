@@ -19,6 +19,10 @@ export class PrismaService
     // `this` is not available before super(), so the adapter is built first.
     const adapter = new PrismaPg({
       connectionString: config.get('DATABASE_URL', { infer: true }),
+      // pg waits for a connection forever by default. A bounded wait turns an
+      // unreachable database into a startup error instead of a hung deploy;
+      // 10 s also covers a Neon compute waking up from scale-to-zero.
+      connectionTimeoutMillis: 10_000,
     });
     super({ adapter });
   }
