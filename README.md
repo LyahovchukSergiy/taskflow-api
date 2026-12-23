@@ -74,6 +74,8 @@ open http://localhost:3000/docs
   `X-Request-Id: smoke-<run id>-<крок>`, тож упалий крок шукають у Render → Logs за цим id.
 - **Production**: <https://taskflow-api-agdp.onrender.com> — `/health`, Swagger `/docs`. Free-інстанс засинає
   після 15 хв без запитів; перший запит після сну чекає 40 с – 1 хв.
+- **Коли щось зламалось** — [`docs/runbook.md`](docs/runbook.md): де дивитись, збій за симптомом, rollback,
+  відновлення бази в Neon, ротація секретів. Сценарій фінального демо — [`docs/demo.md`](docs/demo.md).
 
 ---
 
@@ -1277,13 +1279,18 @@ guard глобальний і закриває все, що не позначе�
   - [x] запит із власним `X-Request-Id` знайдено в логах Render (23.12)
   - [x] задача на місці після restart (23.12)
   - [x] задача на місці після redeploy — перший деплой через `deploy.yml` (23.12)
-- [ ] **21.12** (PDP 31.12) GitHub Actions на pull request, зламаний тест блокує merge
+- [x] **21.12** (PDP 31.12) GitHub Actions на pull request, зламаний тест блокує merge — виконано 23.12
+  (із запізненням)
   - [x] `ci.yml`: clean install, `lint:check`, build, unit, e2e на service container, Docker build з кешем
   - [x] ruleset на `main`: PR, обов'язкові `checks` і `docker-build`, без force-push
-  - [ ] PR з навмисно зламаним тестом: merge заблоковано
+  - [x] PR #15 з навмисно зламаним тестом: `checks` упав на `npm test`, merge заблоковано, PR закрито (23.12)
 - [x] **23.12** (PDP 15.01) Деплой з `main` лише після CI, міграції, smoke test — виконано 23.12
   - [x] `deploy.yml`: CI → `migrate` → deploy hook із SHA → чекання `commit` у `/health` → smoke test
   - [x] перший деплой через pipeline зелений: `e52a050`, ~6 хв від мерджу (CI 3 хв, міграції ~1 хв, збірка
     й перемикання в Render ~1 хв, smoke test 9 запитів)
 - [ ] **30.12** (PDP 31.01) 3 деплої, вправа rollback / recovery, runbook; фінальне демо — до 31.01
-  - [ ] ≥3 успішні деплої — поки 2: `386b288` (Blueprint), `e52a050` (pipeline)
+  - [x] ≥3 успішні деплої: `386b288` (Blueprint), `e52a050`, `38f791e` і повторний `38f791e` (pipeline)
+  - [x] вправа rollback коду: Render Rollback `38f791e` → `e52a050` за ~30 с, повернення через Run workflow (23.12)
+  - [x] вправа відновлення бази: задачу видалено, Neon instant restore на хвилину раніше повернув її (23.12)
+  - [x] `docs/runbook.md` і сценарій демо `docs/demo.md`
+  - [ ] фінальне демо — автор, до 31.01

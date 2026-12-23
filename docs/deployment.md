@@ -1,10 +1,10 @@
 # Деплой TaskFlow API
 
 Схема production-середовища Цілі 2: хто що робить, де живуть секрети, як ідуть міграції і скільки
-це коштує. Що робити, коли щось зламалось, описує `docs/runbook.md` (з'явиться в пункті 6).
+це коштує. Що робити, коли щось зламалось, описує `docs/runbook.md`; сценарій демо — `docs/demo.md`.
 
-> Стан на 17.12.2026: схема погоджена, CI на pull request працює, Render і Neon — у налаштуванні.
-> Workflow деплою з `main` (`deploy.yml`) додається окремим PR, після першого ручного деплою.
+> Стан на 23.12.2026: API працює на <https://taskflow-api-agdp.onrender.com>, кожен push у `main` іде через
+> `deploy.yml` (CI → міграції → деплой → smoke test). Вправи rollback і відновлення бази проведено 23.12.
 
 ## Схема
 
@@ -151,7 +151,7 @@ docker run --rm -v "$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=saf
 - ✅ `PORT` за замовчуванням 10000, слухати треба `0.0.0.0` — [render.com/docs/web-services](https://render.com/docs/web-services)
 - ✅ Blueprint: `plan: free`, `region` не змінюється після створення, `autoDeployTrigger: 'off' | commit | checksPass`, `generateValue` — випадкові 256 біт у base64, `sync: false` питає значення лише при створенні — [render.com/docs/blueprint-spec](https://render.com/docs/blueprint-spec)
 - ✅ Deploy hook: GET/POST без заголовків, `?ref=<sha>` деплоїть конкретний коміт (і вимикає auto-deploy), відповідь 200 містить id деплою; URL — секрет — [render.com/docs/deploy-hooks](https://render.com/docs/deploy-hooks)
-- ✅ Rollback на Free — лише до двох попередніх деплоїв; повертає артефакт збірки й змінні, базу не чіпає; rollback з дашборду вимикає auto-deploy — [render.com/docs/free](https://render.com/docs/free), [render.com/docs/rollbacks](https://render.com/docs/rollbacks)
+- ✅ Rollback на Free — лише до двох попередніх деплоїв; повертає артефакт збірки й змінні, базу не чіпає; rollback з дашборду вимикає auto-deploy — [render.com/docs/free](https://render.com/docs/free), [render.com/docs/rollbacks](https://render.com/docs/rollbacks); 🧪 rollback без збірки — Live за 26–29 с
 - ✅ Логи Hobby — 7 днів, пошук за текстом, `*` і regex, фільтри за рівнем і часом — [render.com/docs/logging](https://render.com/docs/logging)
 - ✅ API-ключі з 18.11.2026 прив'язані до одного workspace з окремими правами; endpoints для деплоїв, restart, rollback і логів — [render.com/docs/api](https://render.com/docs/api), [changelog](https://render.com/changelog)
 - ✅ `RENDER_GIT_COMMIT` доступна під час виконання — [render.com/docs/environment-variables](https://render.com/docs/environment-variables); 🧪 повний SHA у `/health` і після деплою з Blueprint, і після деплою hook-ом з `?ref=<sha>` — саме той коміт
@@ -164,7 +164,7 @@ docker run --rm -v "$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=saf
 - ✅ Scale to zero після 5 хв, на Free не вимикається; пробудження — сотні мілісекунд — [neon.com/docs/introduction/scale-to-zero](https://neon.com/docs/introduction/scale-to-zero), [neon.com/docs/connect/connection-latency](https://neon.com/docs/connect/connection-latency)
 - ✅ Pooled (`-pooler`, PgBouncer у transaction mode) — для застосунку; direct — для міграцій — [neon.com/docs/connect/connection-pooling](https://neon.com/docs/connect/connection-pooling), [neon.com/docs/guides/prisma](https://neon.com/docs/guides/prisma)
 - ✅ Рядок за замовчуванням має `sslmode=require&channel_binding=require`; Neon радить `verify-full` — [neon.com/docs/connect/connect-securely](https://neon.com/docs/connect/connect-securely)
-- ✅ Історія для restore на Free — 6 год (до 1 GB змін) — [neon.com/docs/postgres/backup-restore/history-window](https://neon.com/docs/postgres/backup-restore/history-window); ❓ чи доступний на Free сам restore з історії: сторінка тарифів і документація суперечать — перевіримо у вправі recovery
+- ✅ Історія для restore на Free — 6 год (до 1 GB змін) — [neon.com/docs/postgres/backup-restore/history-window](https://neon.com/docs/postgres/backup-restore/history-window); 🧪 instant restore на Free працює: Backup & Restore → Restore from history, 0,4 с; стан до restore — у гілці `production_old_<час>`; рядки підключення не змінюються, API перепідключився сам (перший запит ~1 с, без 5xx) — [neon.com/docs/introduction/branch-restore](https://neon.com/docs/introduction/branch-restore)
 - ✅ `aws-eu-central-1` (Frankfurt) доступний; Postgres 18 — версія за замовчуванням — [neon.com/docs/introduction/regions](https://neon.com/docs/introduction/regions); 🧪 наш проєкт — 18.7
 - 🧪 З pooled-рядком і `sslmode=verify-full` API стартує без попередження `pg` про `sslmode`
 
