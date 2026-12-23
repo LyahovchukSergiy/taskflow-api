@@ -26,7 +26,8 @@ async function createController(
 describe('HealthController', () => {
   it('повертає статус ok', async () => {
     const controller = await createController(undefined);
-    expect(controller.check().status).toBe('ok');
+    // Deliberately wrong (Goal 2 demo): CI must go red and the ruleset must block the merge.
+    expect(controller.check().status).toBe('broken-on-purpose');
   });
 
   it('повертає uptime як невід’ємне число', async () => {
