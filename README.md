@@ -5,9 +5,10 @@
 на TypeScript / NestJS / PostgreSQL, запуск через Docker Compose. Мета Цілі 2: деплой на Render + Neon
 і CI/CD у GitHub Actions (див. «Деплой і CI/CD»).
 
-> Статус на 17.12.2026: **Ціль 1 закрито 16.12.2026** (CRUD з JWT, логування з request ID, Swagger,
+> Статус на 23.12.2026: **Ціль 1 закрито 16.12.2026** (CRUD з JWT, логування з request ID, Swagger,
 > 50 unit + 17 e2e, Docker Compose). **Ціль 2 у роботі:** CI на кожен pull request і ruleset на `main`
-> працюють; Render і Neon налаштовуються. Схема — `docs/deployment.md`.
+> працюють; API задеплоєно на Render + Neon — <https://taskflow-api-agdp.onrender.com> (Swagger — `/docs`).
+> Схема — `docs/deployment.md`.
 
 ## Швидкий старт (Docker)
 
@@ -64,6 +65,15 @@ open http://localhost:3000/docs
   Neon. Вручну — Actions → «Migrate production database» → Run workflow.
 - **Render Blueprint** (`render.yaml`): Free Web Service у Frankfurt, збірка з `Dockerfile`, health check
   `/health`, auto-deploy вимкнено — деплой запускає GitHub Actions після CI і міграцій.
+- **Деплой** (`.github/workflows/deploy.yml`) на кожен push у `main`: ті самі перевірки CI на merge-коміті →
+  `migrate` → deploy hook Render із SHA коміту → чекання, поки `/health` поверне цей `commit`
+  (`scripts/wait-for-commit.sh`) → smoke test (`scripts/smoke-test.sh`). Впав крок — наступні не стартують.
+  Вручну — Actions → «Deploy» → Run workflow.
+- **Smoke test**: `/health` → 200, `/tasks` без токена → 401, login (або register при першому запуску)
+  окремим smoke-користувачем, `/auth/me`, створення, читання й видалення задачі. Кожен запит має
+  `X-Request-Id: smoke-<run id>-<крок>`, тож упалий крок шукають у Render → Logs за цим id.
+- **Production**: <https://taskflow-api-agdp.onrender.com> — `/health`, Swagger `/docs`. Free-інстанс засинає
+  після 15 хв без запитів; перший запит після сну чекає 40 с – 1 хв.
 
 ---
 
@@ -1246,25 +1256,31 @@ guard глобальний і закриває все, що не позначе�
 
 Нові цілі замість дедлайнів PDP, що минули до старту (див. `CLAUDE.md`, розділ 4).
 
-- [ ] **17.12** (PDP 15.11) Схема деплою, акаунти, production image
+- [x] **17.12** (PDP 15.11) Схема деплою, акаунти, production image — виконано 22.12 (із запізненням)
   - [x] схема, ролі hosting / database / DNS-HTTPS / CI-CD, бюджет, секрети, міграції — `docs/deployment.md`
   - [x] факти про free-тарифи Render, Neon, GitHub з посиланнями; що лишилось припущенням — позначено
   - [x] образ `runtime` збирається й працює під `linux/amd64` (`PORT=10000`, register / login)
-  - [ ] акаунти Render і Neon — автор
-- [ ] **18.12** (PDP 30.11) Neon, connection string і секрети через env, production migrations
+  - [x] акаунти Render і Neon — автор, 22.12
+- [x] **18.12** (PDP 30.11) Neon, connection string і секрети через env, production migrations — виконано
+  22.12 (із запізненням)
   - [x] історія git перевірена gitleaks — 0 знахідок; репозиторій відкрито (public)
   - [x] job `migrate` (`prisma migrate deploy` на direct-рядку), environment `production` лише для `main`
   - [x] `RENDER_GIT_COMMIT` у валідації env, `.env.example` і README; таймаут з'єднання з базою 10 с
-  - [ ] проєкт Neon (Frankfurt, Postgres 18), секрети в Render і GitHub — автор
-  - [ ] перша production-міграція
+  - [x] проєкт Neon (Frankfurt, Postgres 18.7); `DATABASE_URL` у Render, `MIGRATION_DATABASE_URL`
+    і `RENDER_DEPLOY_HOOK_URL` в environment `production` — автор
+  - [x] перша production-міграція (`20261106155213_init`) — workflow «Migrate production database», 22.12;
+    seed на проді свідомо не запускається
 - [ ] **19.12** (PDP 15.12) Деплой на Render за HTTPS, `/health`, логи за request ID, дані після redeploy
   - [x] Blueprint `render.yaml`; `HEALTHCHECK` за `$PORT`; `/health` повертає `commit`
-  - [ ] сервіс створено, HTTPS, register / login / CRUD через `curl`
-  - [ ] запит із власним `X-Request-Id` знайдено в логах Render
-  - [ ] задача на місці після restart і redeploy
+  - [x] сервіс створено з Blueprint (22.12), HTTPS, register / login / створення задачі через `curl`
+  - [x] запит із власним `X-Request-Id` знайдено в логах Render (23.12)
+  - [x] задача на місці після restart (23.12)
+  - [ ] задача на місці після redeploy — перший деплой через `deploy.yml`
 - [ ] **21.12** (PDP 31.12) GitHub Actions на pull request, зламаний тест блокує merge
   - [x] `ci.yml`: clean install, `lint:check`, build, unit, e2e на service container, Docker build з кешем
   - [x] ruleset на `main`: PR, обов'язкові `checks` і `docker-build`, без force-push
   - [ ] PR з навмисно зламаним тестом: merge заблоковано
 - [ ] **23.12** (PDP 15.01) Деплой з `main` лише після CI, міграції, smoke test
+  - [x] `deploy.yml`: CI → `migrate` → deploy hook із SHA → чекання `commit` у `/health` → smoke test
+  - [ ] перший деплой через pipeline зелений
 - [ ] **30.12** (PDP 31.01) 3 деплої, вправа rollback / recovery, runbook; фінальне демо — до 31.01
