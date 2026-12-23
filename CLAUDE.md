@@ -130,10 +130,10 @@ Kubernetes у продакшені, AI-інтеграції.
 |---|---|---|---|
 | 15.11.2026 | 17.12 | Погодити схему деплою, створити акаунти, production Docker image | ✅ виконано 22.12 (із запізненням): схема й ролі (`docs/deployment.md`), образ під amd64, акаунти Render і Neon |
 | 30.11.2026 | 18.12 | Neon PostgreSQL, connection string і secrets через env, production migrations | ✅ виконано 22.12 (із запізненням): gitleaks — 0, Neon Frankfurt (Postgres 18.7), секрети в Render і environment `production`, перша міграція через `migrate.yml` |
-| 15.12.2026 | 19.12 | Деплой на Render за HTTPS; `GET /health`; логи з пошуком за request ID; дані після restart / redeploy | 🔴 у роботі: сервіс з Blueprint живий за HTTPS, запит знайдено в логах за request ID, задача пережила restart (23.12); лишився redeploy |
+| 15.12.2026 | 19.12 | Деплой на Render за HTTPS; `GET /health`; логи з пошуком за request ID; дані після restart / redeploy | ✅ виконано 23.12 (із запізненням): сервіс з Blueprint живий за HTTPS, запит знайдено в логах за request ID, задача пережила restart і redeploy |
 | 31.12.2026 | 21.12 | GitHub Actions на pull request: install, lint, tests, build, Docker build; зламаний тест блокує merge | 🟡 workflow `ci.yml` і ruleset на `main` готові; демонстрація блокування — не проведена |
-| 15.01.2027 | 23.12 | Deploy з `main` лише після успішного CI; migrations; post-deploy smoke test | 🟡 `deploy.yml` і smoke test готові; перший запуск — після мерджу |
-| 31.01.2027 | 30.12 (демо — до 31.01) | 3 успішні деплої, вправа rollback/recovery, runbook, фінальне демо | ⬜ |
+| 15.01.2027 | 23.12 | Deploy з `main` лише після успішного CI; migrations; post-deploy smoke test | ✅ виконано 23.12: перший запуск `deploy.yml` на `e52a050` — CI, міграції, деплой hook-ом із SHA, smoke test; 6 хв від мерджу до зеленого smoke |
+| 31.01.2027 | 30.12 (демо — до 31.01) | 3 успішні деплої, вправа rollback/recovery, runbook, фінальне демо | 🟡 успішних деплоїв: 2 (`386b288` з Blueprint, `e52a050` через pipeline); rollback, runbook, демо — далі |
 
 Статуси актуальні на **23.12.2026**.
 

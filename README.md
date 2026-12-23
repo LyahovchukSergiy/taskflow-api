@@ -1270,17 +1270,20 @@ guard глобальний і закриває все, що не позначе�
     і `RENDER_DEPLOY_HOOK_URL` в environment `production` — автор
   - [x] перша production-міграція (`20261106155213_init`) — workflow «Migrate production database», 22.12;
     seed на проді свідомо не запускається
-- [ ] **19.12** (PDP 15.12) Деплой на Render за HTTPS, `/health`, логи за request ID, дані після redeploy
+- [x] **19.12** (PDP 15.12) Деплой на Render за HTTPS, `/health`, логи за request ID, дані після redeploy —
+  виконано 23.12 (із запізненням)
   - [x] Blueprint `render.yaml`; `HEALTHCHECK` за `$PORT`; `/health` повертає `commit`
   - [x] сервіс створено з Blueprint (22.12), HTTPS, register / login / створення задачі через `curl`
   - [x] запит із власним `X-Request-Id` знайдено в логах Render (23.12)
   - [x] задача на місці після restart (23.12)
-  - [ ] задача на місці після redeploy — перший деплой через `deploy.yml`
+  - [x] задача на місці після redeploy — перший деплой через `deploy.yml` (23.12)
 - [ ] **21.12** (PDP 31.12) GitHub Actions на pull request, зламаний тест блокує merge
   - [x] `ci.yml`: clean install, `lint:check`, build, unit, e2e на service container, Docker build з кешем
   - [x] ruleset на `main`: PR, обов'язкові `checks` і `docker-build`, без force-push
   - [ ] PR з навмисно зламаним тестом: merge заблоковано
-- [ ] **23.12** (PDP 15.01) Деплой з `main` лише після CI, міграції, smoke test
+- [x] **23.12** (PDP 15.01) Деплой з `main` лише після CI, міграції, smoke test — виконано 23.12
   - [x] `deploy.yml`: CI → `migrate` → deploy hook із SHA → чекання `commit` у `/health` → smoke test
-  - [ ] перший деплой через pipeline зелений
+  - [x] перший деплой через pipeline зелений: `e52a050`, ~6 хв від мерджу (CI 3 хв, міграції ~1 хв, збірка
+    й перемикання в Render ~1 хв, smoke test 9 запитів)
 - [ ] **30.12** (PDP 31.01) 3 деплої, вправа rollback / recovery, runbook; фінальне демо — до 31.01
+  - [ ] ≥3 успішні деплої — поки 2: `386b288` (Blueprint), `e52a050` (pipeline)
