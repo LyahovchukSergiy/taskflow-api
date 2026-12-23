@@ -128,14 +128,14 @@ Kubernetes у продакшені, AI-інтеграції.
 
 | Дедлайн PDP | Нова ціль | Етап | Статус |
 |---|---|---|---|
-| 15.11.2026 | 17.12 | Погодити схему деплою, створити акаунти, production Docker image | 🔴 у роботі: схема й ролі (`docs/deployment.md`), образ під amd64 перевірено; акаунти Render і Neon створює автор |
-| 30.11.2026 | 18.12 | Neon PostgreSQL, connection string і secrets через env, production migrations | 🔴 у роботі: історію git перевірено на секрети (0), job міграцій (`migrate.yml`) готовий; проєкт Neon і секрети — за автором |
-| 15.12.2026 | 19.12 | Деплой на Render за HTTPS; `GET /health`; логи з пошуком за request ID; дані після restart / redeploy | 🔴 у роботі: Blueprint `render.yaml` готовий, `/health` повертає `commit` |
+| 15.11.2026 | 17.12 | Погодити схему деплою, створити акаунти, production Docker image | ✅ виконано 22.12 (із запізненням): схема й ролі (`docs/deployment.md`), образ під amd64, акаунти Render і Neon |
+| 30.11.2026 | 18.12 | Neon PostgreSQL, connection string і secrets через env, production migrations | ✅ виконано 22.12 (із запізненням): gitleaks — 0, Neon Frankfurt (Postgres 18.7), секрети в Render і environment `production`, перша міграція через `migrate.yml` |
+| 15.12.2026 | 19.12 | Деплой на Render за HTTPS; `GET /health`; логи з пошуком за request ID; дані після restart / redeploy | 🔴 у роботі: сервіс з Blueprint живий за HTTPS, запит знайдено в логах за request ID, задача пережила restart (23.12); лишився redeploy |
 | 31.12.2026 | 21.12 | GitHub Actions на pull request: install, lint, tests, build, Docker build; зламаний тест блокує merge | 🟡 workflow `ci.yml` і ruleset на `main` готові; демонстрація блокування — не проведена |
-| 15.01.2027 | 23.12 | Deploy з `main` лише після успішного CI; migrations; post-deploy smoke test | ⬜ |
+| 15.01.2027 | 23.12 | Deploy з `main` лише після успішного CI; migrations; post-deploy smoke test | 🟡 `deploy.yml` і smoke test готові; перший запуск — після мерджу |
 | 31.01.2027 | 30.12 (демо — до 31.01) | 3 успішні деплої, вправа rollback/recovery, runbook, фінальне демо | ⬜ |
 
-Статуси актуальні на **17.12.2026**.
+Статуси актуальні на **23.12.2026**.
 
 **Ключова вимога:** невдалий CI блокує merge і deployment. Успішний merge у `main`
 доставляє зміни автоматично, без ручного копіювання файлів на сервер.

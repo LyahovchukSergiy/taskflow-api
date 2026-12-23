@@ -130,7 +130,7 @@ docker run --rm -v "$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=saf
 ## Перевірені факти про платформи
 
 Перевірено 16–17.12.2026 за офіційною документацією. ✅ — документація каже прямо;
-❓ — припущення, перевіряємо на практиці.
+🧪 — перевірено на нашому сервісі (22–23.12.2026); ❓ — припущення, перевіряємо на практиці.
 
 **Render** (сторінки без дати; індекс документації згенеровано 15.12.2026)
 
@@ -138,15 +138,23 @@ docker run --rm -v "$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=saf
 - ✅ Hobby: 500 хв збірки на місяць; без способу оплати після вичерпання збірки зупиняються до кінця місяця — [render.com/pricing](https://render.com/pricing), [render.com/docs/build-pipeline](https://render.com/docs/build-pipeline)
 - ✅ Pre-deploy command — лише платні web services, private services і background workers — [render.com/docs/deploys](https://render.com/docs/deploys)
 - ✅ Health check: HTTP-проба `healthCheckPath` кожні кілька секунд; деплой, що не став здоровим за 15 хв, скасовується, а стара версія працює далі — [render.com/docs/health-checks](https://render.com/docs/health-checks), [render.com/docs/deploys](https://render.com/docs/deploys)
-- ❓ Dockerfile `HEALTHCHECK` Render не використовує (документація його не згадує)
-- ❓ BuildKit Render приймає `HEALTHCHECK --start-interval` — підтвердить перша збірка
+- 🧪 Dockerfile `HEALTHCHECK` Render, схоже, теж виконує, хоча документація про нього мовчить: крім проби
+  `healthCheckPath` кожні 5 с, у логах є ще один `GET /health` кожні 30 с — це `--interval=30s`. Разом
+  ~840 рядків `/health` на годину, поки сервіс не спить
+- 🧪 Збирач Render приймає `HEALTHCHECK --start-interval`: перша збірка пройшла за 2 хв 36 с
+- 🧪 Якщо ім'я сервісу на `onrender.com` зайняте, Render додає суфікс: наш — `taskflow-api-agdp.onrender.com`
+- 🧪 Перший запит після доби сну — 37 с до відповіді; застосунок стартує за секунди, решта — платформа
+- 🧪 Restart (Manual Deploy → Restart service) — у Events як `server_restarted`, у списку деплоїв його
+  немає; той самий коміт і змінні, новий контейнер — [render.com/docs/deploys](https://render.com/docs/deploys)
+- 🧪 Render звітує про свої деплої в GitHub: у репозиторії з'явилось environment `main - taskflow-api`
 - ✅ `PORT` за замовчуванням 10000, слухати треба `0.0.0.0` — [render.com/docs/web-services](https://render.com/docs/web-services)
 - ✅ Blueprint: `plan: free`, `region` не змінюється після створення, `autoDeployTrigger: 'off' | commit | checksPass`, `generateValue` — випадкові 256 біт у base64, `sync: false` питає значення лише при створенні — [render.com/docs/blueprint-spec](https://render.com/docs/blueprint-spec)
 - ✅ Deploy hook: GET/POST без заголовків, `?ref=<sha>` деплоїть конкретний коміт (і вимикає auto-deploy), відповідь 200 містить id деплою; URL — секрет — [render.com/docs/deploy-hooks](https://render.com/docs/deploy-hooks)
 - ✅ Rollback на Free — лише до двох попередніх деплоїв; повертає артефакт збірки й змінні, базу не чіпає; rollback з дашборду вимикає auto-deploy — [render.com/docs/free](https://render.com/docs/free), [render.com/docs/rollbacks](https://render.com/docs/rollbacks)
 - ✅ Логи Hobby — 7 днів, пошук за текстом, `*` і regex, фільтри за рівнем і часом — [render.com/docs/logging](https://render.com/docs/logging)
 - ✅ API-ключі з 18.11.2026 прив'язані до одного workspace з окремими правами; endpoints для деплоїв, restart, rollback і логів — [render.com/docs/api](https://render.com/docs/api), [changelog](https://render.com/changelog)
-- ✅ `RENDER_GIT_COMMIT` доступна під час виконання — [render.com/docs/environment-variables](https://render.com/docs/environment-variables); ❓ що при деплої через hook з `ref` це саме той коміт — перевіримо на першому деплої
+- ✅ `RENDER_GIT_COMMIT` доступна під час виконання — [render.com/docs/environment-variables](https://render.com/docs/environment-variables); 🧪 повний SHA у `/health` після деплою з Blueprint; ❓ що при деплої через hook з `ref` це саме той коміт — перевіримо на першому деплої
+- 🧪 API-ключ із правом Monitoring шукає логи сервісу за текстом (`GET /v1/logs?text=…`): запит знайдено за власним `X-Request-Id`
 - ✅ Frankfurt доступний для Free — [render.com/docs/regions](https://render.com/docs/regions), [status.render.com](https://status.render.com)
 
 **Neon** (сторінки оновлено 11–16.12.2026)
@@ -156,7 +164,8 @@ docker run --rm -v "$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=saf
 - ✅ Pooled (`-pooler`, PgBouncer у transaction mode) — для застосунку; direct — для міграцій — [neon.com/docs/connect/connection-pooling](https://neon.com/docs/connect/connection-pooling), [neon.com/docs/guides/prisma](https://neon.com/docs/guides/prisma)
 - ✅ Рядок за замовчуванням має `sslmode=require&channel_binding=require`; Neon радить `verify-full` — [neon.com/docs/connect/connect-securely](https://neon.com/docs/connect/connect-securely)
 - ✅ Історія для restore на Free — 6 год (до 1 GB змін) — [neon.com/docs/postgres/backup-restore/history-window](https://neon.com/docs/postgres/backup-restore/history-window); ❓ чи доступний на Free сам restore з історії: сторінка тарифів і документація суперечать — перевіримо у вправі recovery
-- ✅ `aws-eu-central-1` (Frankfurt) доступний; Postgres 18 — версія за замовчуванням — [neon.com/docs/introduction/regions](https://neon.com/docs/introduction/regions)
+- ✅ `aws-eu-central-1` (Frankfurt) доступний; Postgres 18 — версія за замовчуванням — [neon.com/docs/introduction/regions](https://neon.com/docs/introduction/regions); 🧪 наш проєкт — 18.7
+- 🧪 З pooled-рядком і `sslmode=verify-full` API стартує без попередження `pg` про `sslmode`
 
 **Prisma 7 і node-postgres**
 

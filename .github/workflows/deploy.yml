@@ -1,0 +1,77 @@
+# Delivers main to production: CI → migrations → Render deploy → smoke test.
+# Each job starts only if the previous one succeeded, so a red step stops
+# everything after it, and the Actions graph shows where the pipeline broke.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  # Manual redeploy of the current main (runbook: "redeploy without a code change").
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One production deploy at a time. Never cancel a running one (it may be
+  # mid-migration); a newer push waits, and only the newest waiting run is kept.
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  # The very same checks as on a pull request, now on the merge commit.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  migrate:
+    needs: ci
+    uses: ./.github/workflows/migrate.yml
+    secrets: inherit
+
+  deploy:
+    needs: migrate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.API_URL }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The hook URL is a secret: whoever has it can deploy the service.
+      # ?ref=<sha> deploys exactly the commit that passed CI, not "whatever main is now".
+      - name: Ask Render to deploy this commit
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$DEPLOY_HOOK_URL" ]; then
+            echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set in the production environment"
+            exit 1
+          fi
+          status="$(curl -sS --max-time 30 -o response.json -w '%{http_code}' -X POST "${DEPLOY_HOOK_URL}&ref=${GITHUB_SHA}")"
+          echo "Render answered HTTP $status"
+          case "$status" in
+            200) echo "Render deploy id: $(jq -r '.deploy.id // "?"' response.json)" ;;
+            202) echo "Render queued the deploy behind one already running" ;;
+            *) echo "::error::Render deploy hook failed with HTTP $status"; exit 1 ;;
+          esac
+
+      - name: Wait until /health reports this commit
+        env:
+          API_URL: ${{ vars.API_URL }}
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: scripts/wait-for-commit.sh
+
+  smoke:
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - uses: actions/checkout@v7
+      - name: Smoke test the live API
+        env:
+          API_URL: ${{ vars.API_URL }}
+          SMOKE_USER_EMAIL: ${{ secrets.SMOKE_USER_EMAIL }}
+          SMOKE_USER_PASSWORD: ${{ secrets.SMOKE_USER_PASSWORD }}
+        run: scripts/smoke-test.sh
