@@ -142,6 +142,7 @@ docker run --rm -v "$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=saf
   `healthCheckPath` кожні 5 с, у логах є ще один `GET /health` кожні 30 с — це `--interval=30s`. Разом
   ~840 рядків `/health` на годину, поки сервіс не спить
 - 🧪 Збирач Render приймає `HEALTHCHECK --start-interval`: перша збірка пройшла за 2 хв 36 с
+- 🧪 Повторна збірка з кешем шарів у Render — ~1 хв (від виклику hook до live — 66 с)
 - 🧪 Якщо ім'я сервісу на `onrender.com` зайняте, Render додає суфікс: наш — `taskflow-api-agdp.onrender.com`
 - 🧪 Перший запит після доби сну — 37 с до відповіді; застосунок стартує за секунди, решта — платформа
 - 🧪 Restart (Manual Deploy → Restart service) — у Events як `server_restarted`, у списку деплоїв його
@@ -153,7 +154,7 @@ docker run --rm -v "$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=saf
 - ✅ Rollback на Free — лише до двох попередніх деплоїв; повертає артефакт збірки й змінні, базу не чіпає; rollback з дашборду вимикає auto-deploy — [render.com/docs/free](https://render.com/docs/free), [render.com/docs/rollbacks](https://render.com/docs/rollbacks)
 - ✅ Логи Hobby — 7 днів, пошук за текстом, `*` і regex, фільтри за рівнем і часом — [render.com/docs/logging](https://render.com/docs/logging)
 - ✅ API-ключі з 18.11.2026 прив'язані до одного workspace з окремими правами; endpoints для деплоїв, restart, rollback і логів — [render.com/docs/api](https://render.com/docs/api), [changelog](https://render.com/changelog)
-- ✅ `RENDER_GIT_COMMIT` доступна під час виконання — [render.com/docs/environment-variables](https://render.com/docs/environment-variables); 🧪 повний SHA у `/health` після деплою з Blueprint; ❓ що при деплої через hook з `ref` це саме той коміт — перевіримо на першому деплої
+- ✅ `RENDER_GIT_COMMIT` доступна під час виконання — [render.com/docs/environment-variables](https://render.com/docs/environment-variables); 🧪 повний SHA у `/health` і після деплою з Blueprint, і після деплою hook-ом з `?ref=<sha>` — саме той коміт
 - 🧪 API-ключ із правом Monitoring шукає логи сервісу за текстом (`GET /v1/logs?text=…`): запит знайдено за власним `X-Request-Id`
 - ✅ Frankfurt доступний для Free — [render.com/docs/regions](https://render.com/docs/regions), [status.render.com](https://status.render.com)
 
@@ -179,6 +180,7 @@ docker run --rm -v "$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=saf
 
 - ✅ Protected branches і rulesets на Free — лише в public-репозиторіях — [docs.github.com: about rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)
 - ✅ Environments і environment secrets на Free — лише в public-репозиторіях — [docs.github.com: deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+- 🧪 Кеш Actions, створений у PR-гілці, недоступний у `main`: перший `docker-build` на `main` — 0% кешу, 3 хв
 - ✅ Стандартні runner-и в public-репозиторіях безкоштовні — [docs.github.com: Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
 - ✅ Для персонального репозиторію bypass-список ruleset недоступний: правило діє і на власника — [docs.github.com: about protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
 
